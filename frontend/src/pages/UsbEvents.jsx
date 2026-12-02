@@ -28,7 +28,20 @@ const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, 
 
 
 export default function UsbEvents() {
-  const { aggregator } = useFilter();
+  const { aggregator, setAggregator, machine, setMachine, range: globalRange, setRange: setGlobalRange } = useFilter();
+  const [customRangeMode, setCustomRangeMode] = useState(false);
+  const range = customRangeMode ? 'custom' : String(globalRange);
+  const setRange = (val) => {
+    if (val === 'custom') {
+      setCustomRangeMode(true);
+    } else {
+      setCustomRangeMode(false);
+      setGlobalRange(val === 'today' ? 'today' : Number(val));
+    }
+  };
+  const branchFilter = aggregator;
+  const setBranchFilter = setAggregator;
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -38,17 +51,17 @@ export default function UsbEvents() {
     return isoStr.replace('T', ' ').slice(0, 19);
   }
   
-  const [range, setRange] = useState(() => {
-    return localStorage.getItem('iochunt_usb_range') || '24';
-  });
-  const [branchFilter, setBranchFilter] = useState('');
   const [aggregators, setAggregators] = useState([]);
-  const [machine, setMachine] = useState('');
   const [availableMachines, setAvailableMachines] = useState([]);
   
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10); 
   const [selectedEvent, setSelectedEvent] = useState(null);
+
+  useEffect(() => {
+    setCustomRangeMode(false);
+    setPage(1);
+  }, [globalRange, machine, aggregator]);
   
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('all');

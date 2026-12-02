@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
+import { useFilter } from '../context/FilterContext';
 import PremiumCard from '../components/PremiumCard';
 
 // Helper to extract the genuine malicious indicator if an event recorded a DNS resolver (e.g. 8.8.8.8) as dst_ip
@@ -307,6 +308,7 @@ const getReputationLinks = (detail) => {
 
 export default function ThreatHunting() {
   const { user } = useAuth();
+  const { aggregator, machine } = useFilter();
   const isAdmin = user?.role?.toLowerCase().includes('admin') || user?.role?.toLowerCase().includes('superadmin');
 
   // Page state
@@ -416,7 +418,9 @@ export default function ThreatHunting() {
           limit: 20,
           search: retroSearch.trim(),
           type: retroType,
-          timeRange: retroTimeRange
+          timeRange: retroTimeRange,
+          aggregator: aggregator || undefined,
+          machine: machine || undefined
         }
       });
       setRetroMatches(res.data.matches || []);
@@ -631,7 +635,9 @@ export default function ThreatHunting() {
           type: matchesType,
           severity: matchesSeverity,
           sourceType: matchesSourceType,
-          timeRange: matchesTimeRange
+          timeRange: matchesTimeRange,
+          aggregator: aggregator || undefined,
+          machine: machine || undefined
         }
       });
       setMatches(res.data.matches || []);
@@ -689,7 +695,7 @@ export default function ThreatHunting() {
       fetchMatches(1);
     }, 350);
     return () => clearTimeout(timer);
-  }, [matchesSearch, matchesType, matchesSeverity, matchesSourceType, matchesTimeRange]);
+  }, [matchesSearch, matchesType, matchesSeverity, matchesSourceType, matchesTimeRange, aggregator, machine]);
 
   // Real-time debounced search & filter watcher for Retrohunt Matches (Tab 2)
   useEffect(() => {
@@ -698,7 +704,7 @@ export default function ThreatHunting() {
       fetchRetroMatches(1);
     }, 350);
     return () => clearTimeout(timer);
-  }, [retroSearch, retroType, retroTimeRange]);
+  }, [retroSearch, retroType, retroTimeRange, aggregator, machine]);
 
   // Real-time debounced search & filter watcher for Threat Feed Database (Tab 3)
   useEffect(() => {

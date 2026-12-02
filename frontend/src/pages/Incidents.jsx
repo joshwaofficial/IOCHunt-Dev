@@ -7,6 +7,7 @@ import NewIncidentModal from "../components/incidents/NewIncidentModal";
 import PremiumCard from "../components/PremiumCard";
 import { useAuth } from "../context/AuthContext";
 import { useInstance } from "../context/InstanceContext";
+import { useFilter } from "../context/FilterContext";
 
 const INC_STATUS_META = {
   new:           { label:'New',           col:'#6b7280', bg:'rgba(107,114,128,.15)' },
@@ -37,6 +38,7 @@ export default function Incidents() {
   const [assigneeTab, setAssigneeTab] = useState("all"); // 'all' | 'me' | 'unassigned'
   const queryClient = useQueryClient();
   const { user } = useAuth();
+  const { machine } = useFilter();
   const { isCentral, isAggregator, loading: instanceLoading } = useInstance();
   const isAgg = !isCentral() || isAggregator() || Boolean(user?.aggregator_name) || user?.role?.toUpperCase() === 'AGGREGATOR_ADMIN';
 
@@ -57,11 +59,11 @@ export default function Incidents() {
   }, [location, navigate]);
 
   const { data, isLoading, refetch } = useQuery({
-    queryKey: ['incidents', filterStatus, filterPriority, searchTerm],
+    queryKey: ['incidents', filterStatus, filterPriority, searchTerm, machine],
     enabled: !isAgg,
     queryFn: async () => {
       const res = await axios.get('/api/incidents', {
-        params: { status: filterStatus, priority: filterPriority, search: searchTerm }
+        params: { status: filterStatus, priority: filterPriority, search: searchTerm, machine }
       });
       return res.data;
     }

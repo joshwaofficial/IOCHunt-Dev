@@ -15,7 +15,20 @@ const sevColor = {
 const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;/g, "'");
 
 export default function AllLogs() {
-  const { range: globalRange, machine: globalMachine, aggregator: globalAggregator } = useFilter();
+  const { range: globalRange, setRange: setGlobalRange, machine, setMachine, aggregator, setAggregator } = useFilter();
+  const [customRangeMode, setCustomRangeMode] = useState(false);
+  const range = customRangeMode ? 'custom' : String(globalRange);
+  const setRange = (val) => {
+    if (val === 'custom') {
+      setCustomRangeMode(true);
+    } else {
+      setCustomRangeMode(false);
+      setGlobalRange(val === 'today' ? 'today' : Number(val));
+    }
+  };
+  const branchFilter = aggregator;
+  const setBranchFilter = setAggregator;
+
   const [data, setData] = useState([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -26,8 +39,6 @@ export default function AllLogs() {
     return isoStr.replace('T', ' ').slice(0, 19);
   }
   
-  const [range, setRange] = useState(() => localStorage.getItem('iochunt-logs-range') || (globalRange ? String(globalRange) : '168'));
-  const [machine, setMachine] = useState(() => localStorage.getItem('iochunt-logs-machine') || globalMachine || '');
   const [severityFilter, setSeverityFilter] = useState(() => localStorage.getItem('iochunt-logs-severity') || '');
   const [categoryFilter, setCategoryFilter] = useState(() => localStorage.getItem('iochunt-logs-category') || '');
   const [searchTerm, setSearchTerm] = useState('');
@@ -52,7 +63,6 @@ export default function AllLogs() {
     if (customTo) localStorage.setItem('iochunt-logs-to', customTo);
   }, [customTo]);
   
-  const [branchFilter, setBranchFilter] = useState(() => localStorage.getItem('iochunt-logs-branch') || (globalAggregator !== 'All Aggregators' ? globalAggregator : '') || '');
   const [aggregators, setAggregators] = useState([]);
   const [availableMachines, setAvailableMachines] = useState([]);
   
@@ -64,9 +74,14 @@ export default function AllLogs() {
   const { events: liveEvents, connectSSE, disconnectSSE } = useThreatStore();
 
   useEffect(() => {
-    connectSSE();
+    setCustomRangeMode(false);
+    setPage(1);
+  }, [globalRange, machine, aggregator]);
+
+  useEffect(() => {
+    connectSSE(machine, globalRange, aggregator);
     return () => disconnectSSE();
-  }, [connectSSE, disconnectSSE]);
+  }, [connectSSE, disconnectSSE, machine, globalRange, aggregator]);
 
   // Re-fetch on incoming live events if on first page
   useEffect(() => {

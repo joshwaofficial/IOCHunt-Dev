@@ -2,10 +2,25 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 import PremiumCard from '../components/PremiumCard';
+import { useFilter } from '../context/FilterContext';
 
 const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;/g, "'");
 
 export default function Clients() {
+  const { aggregator, setAggregator, machine, range: globalRange, setRange: setGlobalRange } = useFilter();
+  const [customRangeMode, setCustomRangeMode] = useState(false);
+  const range = customRangeMode ? 'custom' : String(globalRange);
+  const setRange = (val) => {
+    if (val === 'custom') {
+      setCustomRangeMode(true);
+    } else {
+      setCustomRangeMode(false);
+      setGlobalRange(val === 'today' ? 'today' : Number(val));
+    }
+  };
+  const aggregatorFilter = aggregator || 'all';
+  const setAggregatorFilter = (val) => setAggregator(val === 'all' ? '' : val);
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -19,13 +34,13 @@ export default function Clients() {
   const [perPage, setPerPage] = useState(10); 
   const [selectedEvent, setSelectedEvent] = useState(null);
 
-  const [range, setRange] = useState(() => {
-    return localStorage.getItem('iochunt_clients_range') || '168';
-  });
+  useEffect(() => {
+    setCustomRangeMode(false);
+    setPage(1);
+  }, [globalRange, machine, aggregator]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [riskFilter, setRiskFilter] = useState('all');
-  const [aggregatorFilter, setAggregatorFilter] = useState('all');
   const [aggregators, setAggregators] = useState([]);
   const [groups, setGroups] = useState([]);
 
@@ -107,6 +122,7 @@ export default function Clients() {
   };
 
   const filteredData = data.filter(c => {
+    if (machine && c.id !== machine && c.label !== machine) return false;
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
       if (!c.label.toLowerCase().includes(term) && !(c.ip || '').toLowerCase().includes(term)) return false;

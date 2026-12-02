@@ -14,7 +14,7 @@ async function getIncidents(req, res) {
     return res.status(403).json({ error: 'Incidents cannot be created or managed on an Aggregator instance' });
   }
   try {
-    const { status, priority, assigned_to, search } = req.query || {};
+    const { status, priority, assigned_to, search, machine } = req.query || {};
     const limit = parseSafeInt(req.query.limit, 100, 1, 1000);
     const offset = parseSafeInt(req.query.offset, 0, 0);
 
@@ -38,6 +38,7 @@ async function getIncidents(req, res) {
       p.push(priority.toUpperCase());
     }
     if (assigned_to) { conds.push(`assigned_to=$${paramIndex++}`); p.push(assigned_to); }
+    if (machine && machine.trim()) { conds.push(`machine=$${paramIndex++}`); p.push(machine.trim()); }
     if (search) { 
       conds.push(`(title ILIKE $${paramIndex} OR description ILIKE $${paramIndex} OR machine ILIKE $${paramIndex} OR assigned_to ILIKE $${paramIndex} OR id::text = $${paramIndex})`); 
       p.push(`%${search}%`); 

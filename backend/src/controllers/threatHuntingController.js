@@ -272,6 +272,7 @@ exports.getMatches = async (req, res) => {
       search = '',
       type = 'all',
       aggregator = '',
+      machine = '',
       severity = 'all',
       sourceType = 'all',
       timeRange = '24h',
@@ -336,6 +337,13 @@ exports.getMatches = async (req, res) => {
       fwParams.push(aggregator.trim());
       evConds.push(`aggregator_name = $${evIdx++}`);
       evParams.push(aggregator.trim());
+    }
+
+    if (machine && machine.trim()) {
+      fwConds.push(`devname = $${fwIdx++}`);
+      fwParams.push(machine.trim());
+      evConds.push(`machine = $${evIdx++}`);
+      evParams.push(machine.trim());
     }
 
     if (search && search.trim()) {
@@ -1069,7 +1077,9 @@ exports.getRetrohuntMatches = async (req, res) => {
       limit = 20,
       search = '',
       type = 'all',
-      timeRange = 'all'
+      timeRange = 'all',
+      aggregator = '',
+      machine = ''
     } = req.query;
 
     // Self-healing table check
@@ -1110,6 +1120,16 @@ exports.getRetrohuntMatches = async (req, res) => {
     if (type && type !== 'all') {
       conds.push(`indicator_type = $${pIdx++}`);
       params.push(type.toLowerCase());
+    }
+
+    if (aggregator && aggregator.trim()) {
+      conds.push(`aggregator_name = $${pIdx++}`);
+      params.push(aggregator.trim());
+    }
+
+    if (machine && machine.trim()) {
+      conds.push(`endpoint = $${pIdx++}`);
+      params.push(machine.trim());
     }
 
     // Filter by time range (ONLY 7d, 14d, 30d; 24h is intentionally omitted)

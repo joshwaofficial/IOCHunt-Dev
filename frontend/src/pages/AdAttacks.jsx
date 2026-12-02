@@ -37,16 +37,25 @@ function formatTime(isoStr) {
 
 export default function AdAttacks() {
   const navigate = useNavigate();
+  const { aggregator, setAggregator, machine, setMachine, range: globalRange, setRange: setGlobalRange } = useFilter();
+  const [customRangeMode, setCustomRangeMode] = useState(false);
+  const range = customRangeMode ? 'custom' : String(globalRange);
+  const setRange = (val) => {
+    if (val === 'custom') {
+      setCustomRangeMode(true);
+    } else {
+      setCustomRangeMode(false);
+      setGlobalRange(val === 'today' ? 'today' : Number(val));
+    }
+  };
+  const branchFilter = aggregator;
+  const setBranchFilter = setAggregator;
+
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   
-  const [range, setRange] = useState(() => {
-    return localStorage.getItem('iochunt_ad_range') || '24';
-  });
-  const [branchFilter, setBranchFilter] = useState('');
   const [aggregators, setAggregators] = useState([]);
-  const [machine, setMachine] = useState('');
   const [availableMachines, setAvailableMachines] = useState([]);
   const [serverStats, setServerStats] = useState({ total: 0, critical: 0, high: 0 });
   
@@ -62,10 +71,14 @@ export default function AdAttacks() {
   const [typeFilter, setTypeFilter] = useState('');
   const [sortFilter, setSortFilter] = useState('newest');
         
-  const { aggregator } = useFilter();
   const { isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
   const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role !== 'AGGREGATOR_ADMIN';
+
+  useEffect(() => {
+    setCustomRangeMode(false);
+    setPage(1);
+  }, [globalRange, machine, aggregator]);
   
   const [customFrom, setCustomFrom] = useState(() => {
     return localStorage.getItem('iochunt_ad_custom_from') || (() => {

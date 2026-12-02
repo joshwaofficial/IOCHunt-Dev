@@ -37,7 +37,17 @@ function isPrivateIp(ip) {
 }
 
 export default function Firewall() {
-  const { aggregator, machine } = useFilter();
+  const { aggregator, machine, range: globalRange, setRange: setGlobalRange } = useFilter();
+  const [customRangeMode, setCustomRangeMode] = useState(false);
+  const range = customRangeMode ? 'custom' : String(globalRange);
+  const setRange = (val) => {
+    if (val === 'custom') {
+      setCustomRangeMode(true);
+    } else {
+      setCustomRangeMode(false);
+      setGlobalRange(val === 'today' ? 'today' : Number(val));
+    }
+  };
   const [data, setData] = useState({ total: 0, byAction: [], byService: [], bySev: [], topSrc: [], topDst: [], events: [], has_more: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -50,9 +60,10 @@ export default function Firewall() {
   const [setupModalOpen, setSetupModalOpen] = useState(false);
   const [configInfo, setConfigInfo] = useState(null);
 
-  const [range, setRange] = useState(() => {
-    return localStorage.getItem('iochunt_firewall_range') || '24';
-  });
+  useEffect(() => {
+    setCustomRangeMode(false);
+    setPage(1);
+  }, [globalRange, machine, aggregator]);
 
   const [customFrom, setCustomFrom] = useState(() => {
     return localStorage.getItem('iochunt_firewall_custom_from') || (() => {

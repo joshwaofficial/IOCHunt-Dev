@@ -1,15 +1,30 @@
 import { useState, useEffect } from 'react';
+import { useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { useTheme } from '../context/ThemeContext';
 import { useFilter } from '../context/FilterContext';
 import { useInstance } from '../context/InstanceContext';
 import { useAuth } from '../context/AuthContext';
 
+const NON_TELEMETRY_ROUTES = [
+  '/aggregators',
+  '/aggregator-settings',
+  '/policy',
+  '/agent-keys',
+  '/users',
+  '/reports',
+  '/email-reports'
+];
+
 export default function Navbar() {
+  const { pathname } = useLocation();
   const { theme, toggleTheme } = useTheme();
   const { range, setRange, machine, setMachine, aggregator, setAggregator } = useFilter();
   const { instanceInfo, isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
+  const showGlobalFilters =
+    !NON_TELEMETRY_ROUTES.some(p => pathname === p || pathname.startsWith(p + '/')) &&
+    !pathname.startsWith('/incidents/');
   const [machines, setMachines] = useState([]);
   const [aggregators, setAggregators] = useState([]);
   const [isOnline, setIsOnline] = useState(true);
@@ -109,31 +124,36 @@ export default function Navbar() {
       {/* Right: Controls */}
       <div className="topbar-controls">
         
-        {/* Aggregator Filter (Only show for Master Central Admin with multiple aggregators) */}
-        {!isBranchAdmin && isCentral() && aggregators.length > 0 && (
-          <select className="ctl" id="aggregatorFilter" value={aggregator} onChange={(e) => setAggregator(e.target.value)}>
-            <option value="">All Aggregators</option>
-            {aggregators.map(agg => (
-              <option key={agg.id} value={agg.name}>{agg.display_name || agg.name}</option>
-            ))}
-          </select>
-        )}
+        {/* Global Scope Filters (shown on telemetry & monitoring pages only) */}
+        {showGlobalFilters && (
+          <>
+            {/* Aggregator Filter (Only show for Master Central Admin with multiple aggregators) */}
+            {!isBranchAdmin && isCentral() && aggregators.length > 0 && (
+              <select className="ctl" id="aggregatorFilter" value={aggregator} onChange={(e) => setAggregator(e.target.value)}>
+                <option value="">All Aggregators</option>
+                {aggregators.map(agg => (
+                  <option key={agg.id} value={agg.name}>{agg.display_name || agg.name}</option>
+                ))}
+              </select>
+            )}
 
-        {/* Machine + Range filters */}
-        <select className="ctl" id="machineFilter" value={machine} onChange={(e) => setMachine(e.target.value)}>
-          <option value="">All Machines</option>
-          {filteredMachines.map(m => (
-            <option key={m.name || m.id || m} value={m.name || m.id || m}>{m.name || m.id || m}</option>
-          ))}
-        </select>
-        
-        <select className="ctl" id="rangeFilter" value={range} onChange={(e) => setRange(e.target.value === 'today' ? 'today' : Number(e.target.value))}>
-          <option value="today">Today</option>
-          <option value="1">Last 1h</option>
-          <option value="24">Last 24h</option>
-          <option value="168">Last 7d</option>
-          <option value="720">Last 30d</option>
-        </select>
+            {/* Machine + Range filters */}
+            <select className="ctl" id="machineFilter" value={machine} onChange={(e) => setMachine(e.target.value)}>
+              <option value="">All Machines</option>
+              {filteredMachines.map(m => (
+                <option key={m.name || m.id || m} value={m.name || m.id || m}>{m.name || m.id || m}</option>
+              ))}
+            </select>
+            
+            <select className="ctl" id="rangeFilter" value={range} onChange={(e) => setRange(e.target.value === 'today' ? 'today' : Number(e.target.value))}>
+              <option value="today">Today</option>
+              <option value="1">Last 1h</option>
+              <option value="24">Last 24h</option>
+              <option value="168">Last 7d</option>
+              <option value="720">Last 30d</option>
+            </select>
+          </>
+        )}
 
         {/* Icon group */}
         <div className="tb-icon-group">

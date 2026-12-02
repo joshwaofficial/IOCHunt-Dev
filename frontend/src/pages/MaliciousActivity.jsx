@@ -39,7 +39,20 @@ const formatTime = (ts) => {
 };
 
 export default function MaliciousActivity() {
-  const { aggregator } = useFilter();
+  const { aggregator, setAggregator, machine, setMachine, range: globalRange, setRange: setGlobalRange } = useFilter();
+  const [customRangeMode, setCustomRangeMode] = useState(false);
+  const range = customRangeMode ? 'custom' : String(globalRange);
+  const setRange = (val) => {
+    if (val === 'custom') {
+      setCustomRangeMode(true);
+    } else {
+      setCustomRangeMode(false);
+      setGlobalRange(val === 'today' ? 'today' : Number(val));
+    }
+  };
+  const branchFilter = aggregator;
+  const setBranchFilter = setAggregator;
+
   const { isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
   const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role !== 'AGGREGATOR_ADMIN';
@@ -48,18 +61,18 @@ export default function MaliciousActivity() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   
-  const [range, setRange] = useState(() => {
-    return (localStorage.getItem('iochunt_mal_range') || '24').replace('h', '');
-  });
-  const [branchFilter, setBranchFilter] = useState('');
   const [aggregators, setAggregators] = useState([]);
-  const [machine, setMachine] = useState('');
   const [availableMachines, setAvailableMachines] = useState([]);
   const [serverStats, setServerStats] = useState({ total: 0, critical: 0, high: 0 });
   
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10); 
   const [selectedEvent, setSelectedEvent] = useState(null);
+
+  useEffect(() => {
+    setCustomRangeMode(false);
+    setPage(1);
+  }, [globalRange, machine, aggregator]);
   
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('all');
@@ -96,9 +109,9 @@ export default function MaliciousActivity() {
   const { events: liveEvents, connectSSE, disconnectSSE } = useThreatStore();
 
   useEffect(() => {
-    connectSSE();
+    connectSSE(machine, globalRange, aggregator);
     return () => disconnectSSE();
-  }, [connectSSE, disconnectSSE]);
+  }, [connectSSE, disconnectSSE, machine, globalRange, aggregator]);
 
   useEffect(() => {
     const fetchAggregators = async () => {
