@@ -165,7 +165,7 @@ export default function EmailReports() {
     }
   };
 
-  const handleConfigChange = (e) => {
+  const handleConfigChange = async (e) => {
     if (!isAdmin) return;
     const { id, value, type, checked } = e.target;
     const key = id.replace('smtp-', '');
@@ -174,6 +174,23 @@ export default function EmailReports() {
         ? (Number(smtpConfig.port) === 587 ? 465 : smtpConfig.port)
         : (Number(smtpConfig.port) === 465 ? 587 : smtpConfig.port);
       setSmtpConfig({ ...smtpConfig, secure: checked, port: nextPort });
+      return;
+    }
+    if (key === 'enabled') {
+      const prevEnabled = smtpConfig.enabled;
+      const nextEnabled = checked ? 1 : 0;
+      setSmtpConfig(prev => ({ ...prev, enabled: nextEnabled }));
+      try {
+        await axios.patch('/api/smtp/config/enabled', { enabled: nextEnabled });
+        setSmtpMsg({
+          text: nextEnabled ? 'Scheduled Emails Engine enabled' : 'Scheduled Emails Engine disabled',
+          type: 'success'
+        });
+        setTimeout(() => setSmtpMsg({ text: '', type: '' }), 3000);
+      } catch (err) {
+        setSmtpConfig(prev => ({ ...prev, enabled: prevEnabled }));
+        setSmtpMsg({ text: err.response?.data?.error || 'Failed to update engine state', type: 'error' });
+      }
       return;
     }
     setSmtpConfig({ ...smtpConfig, [key]: type === 'checkbox' ? checked : value });
@@ -366,7 +383,7 @@ export default function EmailReports() {
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
             <span style={{ fontFamily: 'var(--mono)', fontSize: '10px', fontWeight: 700, padding: '4px 10px', borderRadius: '6px', background: 'var(--surface2)', border: '1px solid var(--border)', color: smtpConfig.enabled ? '#16a34a' : 'var(--muted)' }}>
-              {smtpConfig.enabled ? 'Enabled' : 'Not configured'}
+              {smtpConfig.enabled ? 'Enabled' : (smtpConfig.host ? 'Disabled' : 'Not configured')}
             </span>
           </div>
         </div>

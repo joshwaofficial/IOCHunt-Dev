@@ -10,6 +10,7 @@ router.use(requireSession);
 // SMTP Configuration (admin only)
 router.get('/config', requireAdmin, emailController.getSmtpConfig);
 router.post('/config', requireAdmin, emailController.updateSmtpConfig);
+router.patch('/config/enabled', requireAdmin, emailController.toggleSmtpEnabled);
 router.post('/test', requireAdmin, emailController.testSmtp);
 
 // Email Schedules (Admin only for modifications)

@@ -48,7 +48,8 @@ exports.updateSmtpConfig = async (req, res) => {
     const safeUsername = typeof username === 'string' ? username.trim().slice(0, 255) : '';
     const safeFromName = typeof from_name === 'string' ? sanitizeText(from_name).slice(0, 100) : 'IOC Hunt';
 
-    const existingRes = await req.queryTenant('SELECT password FROM smtp_config WHERE id=1');
+    const q = req.queryTenant || req.queryControlPlane;
+    const existingRes = await q('SELECT password FROM smtp_config WHERE id=1');
     const existing = existingRes.rows[0];
 
     // If user provided a new password → encrypt it.
@@ -57,11 +58,18 @@ exports.updateSmtpConfig = async (req, res) => {
       ? encryptText(password)
       : (existing ? existing.password : '');
 
-    await req.queryTenant(
-      `UPDATE smtp_config
-       SET host=$1, port=$2, secure=$3, username=$4, password=$5,
-           from_addr=$6, from_name=$7, enabled=$8
-       WHERE id=1`,
+    await q(
+      `INSERT INTO smtp_config (id, host, port, secure, username, password, from_addr, from_name, enabled)
+       VALUES (1, $1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (id) DO UPDATE SET
+         host = EXCLUDED.host,
+         port = EXCLUDED.port,
+         secure = EXCLUDED.secure,
+         username = EXCLUDED.username,
+         password = EXCLUDED.password,
+         from_addr = EXCLUDED.from_addr,
+         from_name = EXCLUDED.from_name,
+         enabled = EXCLUDED.enabled`,
       [safeHost, safePort, secure ? 1 : 0, safeUsername, finalPw,
        typeof from_addr === 'string' ? from_addr.trim().slice(0, 254) : '', safeFromName, enabled ? 1 : 0]
     );
@@ -69,6 +77,28 @@ exports.updateSmtpConfig = async (req, res) => {
   } catch (err) {
     console.error('[SMTP Config] Update error:', err);
     res.status(500).json({ error: 'Failed to update SMTP configuration' });
+  }
+};
+
+// ── PATCH /api/smtp/config/enabled ───────────────────────────────────────────
+// Toggles the Scheduled Emails Engine enabled state without overwriting other fields
+exports.toggleSmtpEnabled = async (req, res) => {
+  if (appMode.isAggregator()) {
+    return res.status(403).json({ error: 'Email reporting is only available on Central Server' });
+  }
+  try {
+    const q = req.queryTenant || req.queryControlPlane;
+    const nextEnabled = req.body?.enabled ? 1 : 0;
+    await q(
+      `INSERT INTO smtp_config (id, enabled)
+       VALUES (1, $1)
+       ON CONFLICT (id) DO UPDATE SET enabled = EXCLUDED.enabled`,
+      [nextEnabled]
+    );
+    res.json({ ok: true, enabled: nextEnabled });
+  } catch (err) {
+    console.error('[SMTP Config] Toggle enabled error:', err);
+    res.status(500).json({ error: 'Failed to update Scheduled Emails Engine state' });
   }
 };
 
