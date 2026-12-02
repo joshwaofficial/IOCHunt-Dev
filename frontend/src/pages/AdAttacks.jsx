@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { useFilter } from '../context/FilterContext';
+import { useFilter, usePageFilters } from '../context/FilterContext';
 import { useInstance } from '../context/InstanceContext';
 import { useAuth } from '../context/AuthContext';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
@@ -37,17 +37,17 @@ function formatTime(isoStr) {
 
 export default function AdAttacks() {
   const navigate = useNavigate();
-  const { aggregator, setAggregator, machine, setMachine, range: globalRange, setRange: setGlobalRange } = useFilter();
-  const [customRangeMode, setCustomRangeMode] = useState(false);
-  const range = customRangeMode ? 'custom' : String(globalRange);
-  const setRange = (val) => {
-    if (val === 'custom') {
-      setCustomRangeMode(true);
-    } else {
-      setCustomRangeMode(false);
-      setGlobalRange(val === 'today' ? 'today' : Number(val));
-    }
-  };
+  const {
+    aggregator,
+    setAggregator,
+    machine,
+    setMachine,
+    range,
+    setRange,
+    globalAggregator,
+    globalMachine,
+    globalRange
+  } = usePageFilters('ad-attacks');
   const branchFilter = aggregator;
   const setBranchFilter = setAggregator;
 
@@ -76,9 +76,8 @@ export default function AdAttacks() {
   const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role !== 'AGGREGATOR_ADMIN';
 
   useEffect(() => {
-    setCustomRangeMode(false);
     setPage(1);
-  }, [globalRange, machine, aggregator]);
+  }, [globalRange, globalMachine, globalAggregator]);
   
   const [customFrom, setCustomFrom] = useState(() => {
     return localStorage.getItem('iochunt_ad_custom_from') || (() => {

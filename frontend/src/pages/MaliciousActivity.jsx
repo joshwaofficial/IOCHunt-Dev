@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
 import { useThreatStore } from '../store/useThreatStore';
-import { useFilter } from '../context/FilterContext';
+import { useFilter, usePageFilters } from '../context/FilterContext';
 import { useInstance } from '../context/InstanceContext';
 import { useAuth } from '../context/AuthContext';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
@@ -39,17 +39,17 @@ const formatTime = (ts) => {
 };
 
 export default function MaliciousActivity() {
-  const { aggregator, setAggregator, machine, setMachine, range: globalRange, setRange: setGlobalRange } = useFilter();
-  const [customRangeMode, setCustomRangeMode] = useState(false);
-  const range = customRangeMode ? 'custom' : String(globalRange);
-  const setRange = (val) => {
-    if (val === 'custom') {
-      setCustomRangeMode(true);
-    } else {
-      setCustomRangeMode(false);
-      setGlobalRange(val === 'today' ? 'today' : Number(val));
-    }
-  };
+  const {
+    aggregator,
+    setAggregator,
+    machine,
+    setMachine,
+    range,
+    setRange,
+    globalAggregator,
+    globalMachine,
+    globalRange
+  } = usePageFilters('malicious-activity');
   const branchFilter = aggregator;
   const setBranchFilter = setAggregator;
 
@@ -70,9 +70,8 @@ export default function MaliciousActivity() {
   const [selectedEvent, setSelectedEvent] = useState(null);
 
   useEffect(() => {
-    setCustomRangeMode(false);
     setPage(1);
-  }, [globalRange, machine, aggregator]);
+  }, [globalRange, globalMachine, globalAggregator]);
   
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('all');
@@ -109,9 +108,9 @@ export default function MaliciousActivity() {
   const { events: liveEvents, connectSSE, disconnectSSE } = useThreatStore();
 
   useEffect(() => {
-    connectSSE(machine, globalRange, aggregator);
+    connectSSE(machine, range, aggregator);
     return () => disconnectSSE();
-  }, [connectSSE, disconnectSSE, machine, globalRange, aggregator]);
+  }, [connectSSE, disconnectSSE, machine, range, aggregator]);
 
   useEffect(() => {
     const fetchAggregators = async () => {

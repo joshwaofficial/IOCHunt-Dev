@@ -332,18 +332,20 @@ exports.getMatches = async (req, res) => {
       evParams.push(`%${severity.trim()}%`);
     }
 
-    if (aggregator && aggregator.trim()) {
+    if (aggregator && typeof aggregator === 'string' && aggregator.trim()) {
+      const safeAgg = aggregator.trim().slice(0, 255);
       fwConds.push(`aggregator_name = $${fwIdx++}`);
-      fwParams.push(aggregator.trim());
+      fwParams.push(safeAgg);
       evConds.push(`aggregator_name = $${evIdx++}`);
-      evParams.push(aggregator.trim());
+      evParams.push(safeAgg);
     }
 
-    if (machine && machine.trim()) {
+    if (machine && typeof machine === 'string' && machine.trim()) {
+      const safeMachine = machine.trim().slice(0, 255);
       fwConds.push(`devname = $${fwIdx++}`);
-      fwParams.push(machine.trim());
+      fwParams.push(safeMachine);
       evConds.push(`machine = $${evIdx++}`);
-      evParams.push(machine.trim());
+      evParams.push(safeMachine);
     }
 
     if (search && search.trim()) {
@@ -1122,14 +1124,14 @@ exports.getRetrohuntMatches = async (req, res) => {
       params.push(type.toLowerCase());
     }
 
-    if (aggregator && aggregator.trim()) {
+    if (aggregator && typeof aggregator === 'string' && aggregator.trim()) {
       conds.push(`aggregator_name = $${pIdx++}`);
-      params.push(aggregator.trim());
+      params.push(aggregator.trim().slice(0, 255));
     }
 
-    if (machine && machine.trim()) {
+    if (machine && typeof machine === 'string' && machine.trim()) {
       conds.push(`endpoint = $${pIdx++}`);
-      params.push(machine.trim());
+      params.push(machine.trim().slice(0, 255));
     }
 
     // Filter by time range (ONLY 7d, 14d, 30d; 24h is intentionally omitted)

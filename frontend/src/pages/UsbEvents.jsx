@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { useFilter } from '../context/FilterContext';
+import { useFilter, usePageFilters } from '../context/FilterContext';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 import PremiumCard from '../components/PremiumCard';
 
@@ -28,17 +28,17 @@ const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, 
 
 
 export default function UsbEvents() {
-  const { aggregator, setAggregator, machine, setMachine, range: globalRange, setRange: setGlobalRange } = useFilter();
-  const [customRangeMode, setCustomRangeMode] = useState(false);
-  const range = customRangeMode ? 'custom' : String(globalRange);
-  const setRange = (val) => {
-    if (val === 'custom') {
-      setCustomRangeMode(true);
-    } else {
-      setCustomRangeMode(false);
-      setGlobalRange(val === 'today' ? 'today' : Number(val));
-    }
-  };
+  const {
+    aggregator,
+    setAggregator,
+    machine,
+    setMachine,
+    range,
+    setRange,
+    globalAggregator,
+    globalMachine,
+    globalRange
+  } = usePageFilters('usb-events');
   const branchFilter = aggregator;
   const setBranchFilter = setAggregator;
 
@@ -59,9 +59,8 @@ export default function UsbEvents() {
   const [selectedEvent, setSelectedEvent] = useState(null);
 
   useEffect(() => {
-    setCustomRangeMode(false);
     setPage(1);
-  }, [globalRange, machine, aggregator]);
+  }, [globalRange, globalMachine, globalAggregator]);
   
   const [searchTerm, setSearchTerm] = useState('');
   const [severityFilter, setSeverityFilter] = useState('all');

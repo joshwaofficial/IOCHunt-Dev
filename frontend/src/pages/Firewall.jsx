@@ -5,7 +5,7 @@ import FirewallAlerts from '../components/FirewallAlerts';
 import FirewallTopSources from '../components/FirewallTopSources';
 import FirewallSourcesModal from '../components/FirewallSourcesModal';
 import FirewallSetupModal from '../components/FirewallSetupModal';
-import { useFilter } from '../context/FilterContext';
+import { useFilter, usePageFilters } from '../context/FilterContext';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 import PremiumCard from '../components/PremiumCard';
 
@@ -37,17 +37,15 @@ function isPrivateIp(ip) {
 }
 
 export default function Firewall() {
-  const { aggregator, machine, range: globalRange, setRange: setGlobalRange } = useFilter();
-  const [customRangeMode, setCustomRangeMode] = useState(false);
-  const range = customRangeMode ? 'custom' : String(globalRange);
-  const setRange = (val) => {
-    if (val === 'custom') {
-      setCustomRangeMode(true);
-    } else {
-      setCustomRangeMode(false);
-      setGlobalRange(val === 'today' ? 'today' : Number(val));
-    }
-  };
+  const {
+    aggregator,
+    machine,
+    range,
+    setRange,
+    globalAggregator,
+    globalMachine,
+    globalRange
+  } = usePageFilters('firewall');
   const [data, setData] = useState({ total: 0, byAction: [], byService: [], bySev: [], topSrc: [], topDst: [], events: [], has_more: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
@@ -61,9 +59,8 @@ export default function Firewall() {
   const [configInfo, setConfigInfo] = useState(null);
 
   useEffect(() => {
-    setCustomRangeMode(false);
     setPage(1);
-  }, [globalRange, machine, aggregator]);
+  }, [globalRange, globalMachine, globalAggregator]);
 
   const [customFrom, setCustomFrom] = useState(() => {
     return localStorage.getItem('iochunt_firewall_custom_from') || (() => {

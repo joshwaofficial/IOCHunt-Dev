@@ -2,22 +2,21 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 import PremiumCard from '../components/PremiumCard';
-import { useFilter } from '../context/FilterContext';
+import { useFilter, usePageFilters } from '../context/FilterContext';
 
 const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;/g, "'");
 
 export default function Clients() {
-  const { aggregator, setAggregator, machine, range: globalRange, setRange: setGlobalRange } = useFilter();
-  const [customRangeMode, setCustomRangeMode] = useState(false);
-  const range = customRangeMode ? 'custom' : String(globalRange);
-  const setRange = (val) => {
-    if (val === 'custom') {
-      setCustomRangeMode(true);
-    } else {
-      setCustomRangeMode(false);
-      setGlobalRange(val === 'today' ? 'today' : Number(val));
-    }
-  };
+  const {
+    aggregator,
+    setAggregator,
+    machine,
+    range,
+    setRange,
+    globalAggregator,
+    globalMachine,
+    globalRange
+  } = usePageFilters('clients');
   const aggregatorFilter = aggregator || 'all';
   const setAggregatorFilter = (val) => setAggregator(val === 'all' ? '' : val);
 
@@ -35,9 +34,8 @@ export default function Clients() {
   const [selectedEvent, setSelectedEvent] = useState(null);
 
   useEffect(() => {
-    setCustomRangeMode(false);
     setPage(1);
-  }, [globalRange, machine, aggregator]);
+  }, [globalRange, globalMachine, globalAggregator]);
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [riskFilter, setRiskFilter] = useState('all');

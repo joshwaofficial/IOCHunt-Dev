@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
-import { useFilter } from '../context/FilterContext';
+import { useFilter, usePageFilters } from '../context/FilterContext';
 import { useThreatStore } from '../store/useThreatStore';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 
@@ -15,17 +15,17 @@ const sevColor = {
 const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#039;/g, "'");
 
 export default function AllLogs() {
-  const { range: globalRange, setRange: setGlobalRange, machine, setMachine, aggregator, setAggregator } = useFilter();
-  const [customRangeMode, setCustomRangeMode] = useState(false);
-  const range = customRangeMode ? 'custom' : String(globalRange);
-  const setRange = (val) => {
-    if (val === 'custom') {
-      setCustomRangeMode(true);
-    } else {
-      setCustomRangeMode(false);
-      setGlobalRange(val === 'today' ? 'today' : Number(val));
-    }
-  };
+  const {
+    range,
+    setRange,
+    machine,
+    setMachine,
+    aggregator,
+    setAggregator,
+    globalRange,
+    globalMachine,
+    globalAggregator
+  } = usePageFilters('all-logs');
   const branchFilter = aggregator;
   const setBranchFilter = setAggregator;
 
@@ -74,14 +74,13 @@ export default function AllLogs() {
   const { events: liveEvents, connectSSE, disconnectSSE } = useThreatStore();
 
   useEffect(() => {
-    setCustomRangeMode(false);
     setPage(1);
-  }, [globalRange, machine, aggregator]);
+  }, [globalRange, globalMachine, globalAggregator]);
 
   useEffect(() => {
-    connectSSE(machine, globalRange, aggregator);
+    connectSSE(machine, range, aggregator);
     return () => disconnectSSE();
-  }, [connectSSE, disconnectSSE, machine, globalRange, aggregator]);
+  }, [connectSSE, disconnectSSE, machine, range, aggregator]);
 
   // Re-fetch on incoming live events if on first page
   useEffect(() => {

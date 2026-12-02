@@ -37,8 +37,8 @@ async function getIncidents(req, res) {
       conds.push(`priority=$${paramIndex++}`);
       p.push(priority.toUpperCase());
     }
-    if (assigned_to) { conds.push(`assigned_to=$${paramIndex++}`); p.push(assigned_to); }
-    if (machine && machine.trim()) { conds.push(`machine=$${paramIndex++}`); p.push(machine.trim()); }
+    if (assigned_to && typeof assigned_to === 'string') { conds.push(`assigned_to=$${paramIndex++}`); p.push(assigned_to.trim().slice(0, 255)); }
+    if (machine && typeof machine === 'string' && machine.trim()) { conds.push(`machine=$${paramIndex++}`); p.push(machine.trim().slice(0, 255)); }
     if (search) { 
       conds.push(`(title ILIKE $${paramIndex} OR description ILIKE $${paramIndex} OR machine ILIKE $${paramIndex} OR assigned_to ILIKE $${paramIndex} OR id::text = $${paramIndex})`); 
       p.push(`%${search}%`); 
