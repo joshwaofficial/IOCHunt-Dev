@@ -44,7 +44,25 @@ app.use((req, res, next) => {
   const proto = req.headers['x-forwarded-proto'];
   if (proto && proto.toLowerCase() === 'http') {
     const status = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method) ? 308 : 301;
-    return res.redirect(status, `https://${req.headers.host}${req.url}`);
+    let safeHost = null;
+    if (process.env.FRONTEND_URL) {
+      try { safeHost = new URL(process.env.FRONTEND_URL).host; } catch (_) {}
+    }
+    if (!safeHost && req.headers.host) {
+      const candidate = String(req.headers.host).trim().toLowerCase();
+      const allowedHosts = (process.env.ALLOWED_ORIGINS || '')
+        .split(',')
+        .map(o => { try { return new URL(o.trim()).host.toLowerCase(); } catch (_) { return ''; } })
+        .filter(Boolean);
+      if (allowedHosts.includes(candidate) || /^(localhost|127\.0\.0\.1|\d{1,3}(?:\.\d{1,3}){3})(:\d+)?$/.test(candidate)) {
+        safeHost = candidate;
+      }
+    }
+    if (!safeHost) {
+      return res.status(400).json({ error: 'Invalid Host header' });
+    }
+    const safePath = req.url.startsWith('/') ? req.url : '/';
+    return res.redirect(status, `https://${safeHost}${safePath}`);
   }
   next();
 });
@@ -69,6 +87,10 @@ app.use(auditMiddleware);
 
 // ── Database Context Middleware ─────────────────────────────────
 app.use(databaseContext);
+
+// ── Global API Rate Limiter ─────────────────────────────────────
+const { globalApiLimiter } = require('./middlewares/rateLimiters');
+app.use('/api', globalApiLimiter);
 
 // ── Core Routes ────────────────────────────────────────────────
 const instanceRoutes = require('./routes/instanceRoutes');

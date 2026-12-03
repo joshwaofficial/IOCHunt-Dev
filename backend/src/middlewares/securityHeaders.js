@@ -21,7 +21,7 @@ function getCspDirectives() {
   const isProduction = process.env.NODE_ENV === 'production';
   const useHttps = process.env.USE_HTTPS === 'true' || process.env.FORCE_HTTPS === 'true';
 
-  const scriptSrc = ["'self'", "'unsafe-inline'"];
+  const scriptSrc = ["'self'"];
   if (!isProduction) {
     scriptSrc.push("'unsafe-eval'");
   }

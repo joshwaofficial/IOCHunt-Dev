@@ -3,7 +3,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const User = require('../models/User');
-const { hashPassword, verifyPassword } = require('../utils/cryptoHelper');
+const { hashPassword, verifyPassword, decryptText } = require('../utils/cryptoHelper');
 const crypto = require('crypto');
 const db = require('../config/db');
 const tenantDbManager = require('../config/tenantDbManager');
@@ -829,7 +829,8 @@ async function mfaVerify(req, res) {
       return res.status(401).json({ message: 'Invalid user state' });
     }
 
-    if (!verifyTOTP(user.mfa_secret, totpToken)) {
+    const plainMfaSecret = user.mfa_secret.startsWith('v1:') ? decryptText(user.mfa_secret) : user.mfa_secret;
+    if (!verifyTOTP(plainMfaSecret, totpToken)) {
       logSecurityEvent({
         event: EVENTS.AUTH_MFA_FAILED,
         severity: SEVERITY.WARN,

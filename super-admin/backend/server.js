@@ -97,7 +97,7 @@ app.use((req, res, next) => {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=(), usb=(), display-capture=(), screen-wake-lock=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self';"
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self';"
   );
   if (process.env.NODE_ENV === 'production' || req.secure || req.headers['x-forwarded-proto'] === 'https') {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload');
@@ -387,13 +387,14 @@ function formatRemainingTime(ms) {
   }
 }
 
-// Rate limiter for super-admin login (7 attempts per 15 minutes per User/Account)
+// Rate limiter for super-admin login (7 attempts per 15 minutes per IP + Username)
 const superLoginAttempts = new Map();
 function superLoginLimiter(req, res, next) {
+  const ip = req.ip || req.socket?.remoteAddress || 'unknown';
   const username = (req.body?.username && typeof req.body.username === 'string')
     ? req.body.username.trim().toLowerCase()
-    : (req.ip || 'unknown');
-  const key = `super_user_${username}`;
+    : 'unknown';
+  const key = `super_${ip}_${username}`;
   const now = Date.now();
   const windowMs = 15 * 60 * 1000;
   const maxAttempts = 7;

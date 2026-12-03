@@ -3,7 +3,7 @@
 // ════════════════════════════════════════════════════════════════
 
 const User = require('../models/User');
-const { hashPassword, verifyPassword } = require('../utils/cryptoHelper');
+const { hashPassword, verifyPassword, encryptText, decryptText } = require('../utils/cryptoHelper');
 const { getClearCookieOptions, getClearCookieNames } = require('../utils/cookieHelper');
 const totpHelper = require('../utils/totpHelper');
 const QRCodeLib = require('qrcode');
@@ -325,14 +325,71 @@ async function deleteUser(req, res) {
   }
 }
 
+const pendingMfaSecrets = new Map();
+
+async function storePendingMfaSecret(tenantId, userId, secret) {
+  const encrypted = encryptText(secret);
+  const key = `mfa_enroll:${tenantId}:${userId}`;
+  try {
+    const { getRedisClient } = require('../config/redisClient');
+    const redis = getRedisClient();
+    if (redis) {
+      await redis.set(key, encrypted, 'EX', 600);
+      return;
+    }
+  } catch (_) {}
+  pendingMfaSecrets.set(key, { encrypted, expiresAt: Date.now() + 600000 });
+}
+
+async function consumePendingMfaSecret(tenantId, userId) {
+  const key = `mfa_enroll:${tenantId}:${userId}`;
+  try {
+    const { getRedisClient } = require('../config/redisClient');
+    const redis = getRedisClient();
+    if (redis) {
+      const val = await redis.get(key);
+      if (val) {
+        await redis.del(key).catch(() => {});
+        return decryptText(val);
+      }
+    }
+  } catch (_) {}
+  const rec = pendingMfaSecrets.get(key);
+  pendingMfaSecrets.delete(key);
+  if (!rec || Date.now() > rec.expiresAt) return null;
+  return decryptText(rec.encrypted);
+}
+
 async function disableMfa(req, res) {
   try {
     const id = req.params.id;
     if (!isPositiveInteger(id)) {
       return res.status(400).json({ error: 'Invalid user ID parameter' });
     }
+    const targetId = parseInt(id, 10);
     const isAdmin = req.session.role === 'ADMIN';
-    if (!isAdmin && parseInt(id, 10) !== req.session.user_id) return res.status(403).json({ error: 'Forbidden' });
+    const isSelf = targetId === req.session.user_id;
+    if (!isAdmin && !isSelf) return res.status(403).json({ error: 'Forbidden' });
+
+    // Require re-authentication (password or TOTP) when a user disables their own MFA
+    if (isSelf) {
+      const { password, totp } = req.body || {};
+      const user = await User.findById(req.session.user_id, req.queryTenant);
+      if (!user) return res.status(404).json({ error: 'User not found' });
+
+      let verified = false;
+      if (password && typeof password === 'string') {
+        verified = await verifyPassword(password, user.password_hash, user.salt, user.hash_iterations);
+      } else if (totp && typeof totp === 'string' && TOTP_REGEX.test(totp.trim()) && user.mfa_secret) {
+        const plainSecret = user.mfa_secret.startsWith('v1:') ? decryptText(user.mfa_secret) : user.mfa_secret;
+        verified = totpHelper.verifyTOTP(plainSecret, totp.trim());
+      }
+
+      if (!verified) {
+        return res.status(403).json({ error: 'Password or current TOTP code is required to disable MFA' });
+      }
+    }
+
     await User.disableMfa(id, req.queryTenant);
     return res.status(200).json({ success: true, message: 'MFA disabled' });
   } catch (error) {
@@ -344,6 +401,8 @@ async function generateMfa(req, res) {
   try {
     const user = await User.findById(req.session.user_id, req.queryTenant);
     const newSecret = totpHelper.generateMFASecret();
+    const tenantId = req.tenantId || req.session?.tenant_id || 'default';
+    await storePendingMfaSecret(tenantId, req.session.user_id, newSecret);
     const otpAuth = totpHelper.otpauthURL(user.username, newSecret);
     const qrDataUrl = await QRCodeLib.toDataURL(otpAuth);
     return res.status(200).json({ secret: newSecret, qrDataUrl });
@@ -354,15 +413,25 @@ async function generateMfa(req, res) {
 
 async function verifyMfa(req, res) {
   try {
-    const { secret, totp } = req.body || {};
-    if (!secret || !totp || typeof secret !== 'string' || typeof totp !== 'string') {
-      return res.status(400).json({ error: 'Secret and TOTP code are required and must be strings' });
+    const { totp } = req.body || {};
+    if (!totp || typeof totp !== 'string') {
+      return res.status(400).json({ error: 'TOTP code is required and must be a string' });
     }
     if (!TOTP_REGEX.test(totp.trim())) {
       return res.status(400).json({ error: 'TOTP code must be a 6-digit number' });
     }
-    if (!totpHelper.verifyTOTP(secret, totp.trim())) return res.status(400).json({ error: 'Invalid verification code' });
-    await req.queryTenant('UPDATE users SET mfa_enabled=1, mfa_secret=$1 WHERE id=$2', [secret, req.session.user_id]);
+    const tenantId = req.tenantId || req.session?.tenant_id || 'default';
+    const pendingSecret = await consumePendingMfaSecret(tenantId, req.session.user_id);
+    if (!pendingSecret) {
+      return res.status(400).json({ error: 'MFA enrollment session expired or not initiated. Please generate a new QR code.' });
+    }
+    if (!totpHelper.verifyTOTP(pendingSecret, totp.trim())) {
+      // Re-store so user can retry on typo within window
+      await storePendingMfaSecret(tenantId, req.session.user_id, pendingSecret);
+      return res.status(400).json({ error: 'Invalid verification code' });
+    }
+    const encryptedSecret = encryptText(pendingSecret);
+    await req.queryTenant('UPDATE users SET mfa_enabled=1, mfa_secret=$1 WHERE id=$2', [encryptedSecret, req.session.user_id]);
     return res.status(200).json({ success: true });
   } catch (error) {
     return res.status(500).json({ error: 'Internal server error' });

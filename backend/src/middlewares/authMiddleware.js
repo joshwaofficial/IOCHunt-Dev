@@ -104,7 +104,7 @@ async function requireSession(req, res, next) {
 
   const session = await getSession(token);
   if (!session) {
-    const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown';
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
     logSecurityEvent({
       event: EVENTS.API_ERROR_4XX,
       severity: SEVERITY.WARN,
@@ -126,7 +126,7 @@ async function requireSession(req, res, next) {
     const idleSeconds = now - lastActivity;
     if (idleSeconds > idleTimeoutMins * 60) {
       await db.query('DELETE FROM sessions WHERE token = $1', [token]);
-      const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown';
+      const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
       logSecurityEvent({
         event: 'SESSION_IDLE_TIMEOUT',
         severity: SEVERITY.WARN,
@@ -195,14 +195,14 @@ async function optionalSession(req, res, next) {
  * Queries the control plane `tenants` table to map the API key to a specific tenant database.
  */
 async function requireKey(req, res, next) {
-  let key = req.headers['x-api-key'] || req.headers['x-aggregator-key'] || req.query.key;
+  let key = req.headers['x-api-key'] || req.headers['x-aggregator-key'];
   
   if (!key && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
     key = req.headers.authorization.split(' ')[1];
   }
 
   if (!key) {
-    const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown';
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
     logSecurityEvent({
       event: EVENTS.TRAFFIC_INVALID_KEY,
       severity: SEVERITY.WARN,
@@ -215,7 +215,7 @@ async function requireKey(req, res, next) {
     return res.status(401).json({ error: 'Unauthorized: Missing API key' });
   }
 
-  const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown';
+  const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
   const cleanKey = key.trim();
   const reportedMachine =
     req.headers['x-machine-name'] ||
@@ -302,14 +302,14 @@ async function requireKey(req, res, next) {
  * Express middleware that allows either valid agent/aggregator API key OR a valid dashboard session
  */
 async function requireSessionOrKey(req, res, next) {
-  let key = req.headers['x-api-key'] || req.headers['x-aggregator-key'] || req.query.key;
+  let key = req.headers['x-api-key'] || req.headers['x-aggregator-key'];
   
   if (!key && req.headers.authorization && req.headers.authorization.startsWith('Bearer ')) {
     key = req.headers.authorization.split(' ')[1];
   }
 
   if (key) {
-    const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown';
+    const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
     const cleanKey = key.trim();
     const reportedMachine =
       req.headers['x-machine-name'] ||
