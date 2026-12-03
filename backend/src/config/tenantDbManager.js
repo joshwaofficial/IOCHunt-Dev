@@ -218,28 +218,42 @@ async function getTenantPool(tenantId) {
   // Ensure performance indexes and schema migrations exist (executed once per process lifetime)
   if (!initializedTenantIndexes.has(tenantId)) {
     initializedTenantIndexes.add(tenantId);
+    try {
+      const tenantAdminConnStr = `postgres://${parsedUrl.username}:${parsedUrl.password}@${parsedUrl.hostname}:${parsedUrl.port || 5432}/${tenant.db_name}`;
+      const adminMigPool = new Pool({ connectionString: tenantAdminConnStr, max: 1 });
+      await adminMigPool.query(`
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS force_password_change INTEGER DEFAULT 1;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS aggregator_name TEXT DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'inherit';
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_session_hours INTEGER DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_idle_mins INTEGER DEFAULT NULL;
+        ALTER TABLE users ADD COLUMN IF NOT EXISTS last_idle_signout BIGINT DEFAULT NULL;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'soc_shift_8h';
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_lifetime_hours INTEGER DEFAULT 8;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS idle_timeout_mins INTEGER DEFAULT 0;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_events_days INTEGER DEFAULT 30;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_fw_days INTEGER DEFAULT 30;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_at TIMESTAMP;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_count INTEGER DEFAULT 0;
+        ALTER TABLE settings ADD COLUMN IF NOT EXISTS threat_intel_config TEXT DEFAULT '{}';
+        CREATE TABLE IF NOT EXISTS threat_intel_whitelist (
+          id BIGSERIAL PRIMARY KEY,
+          ioc_type VARCHAR(20) NOT NULL,
+          ioc_value VARCHAR(255) NOT NULL,
+          reason TEXT DEFAULT '',
+          added_by VARCHAR(100) DEFAULT 'admin',
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+          CONSTRAINT unique_whitelist_type_value UNIQUE (ioc_type, ioc_value)
+        );
+        GRANT ALL ON ALL TABLES IN SCHEMA public TO "${tenant.db_user}";
+        GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "${tenant.db_user}";
+      `);
+      await adminMigPool.end().catch(() => {});
+    } catch (migErr) {
+      console.warn(`[TenantDB:${tenantId}] Superuser schema migration note:`, migErr.message);
+    }
     (async () => {
-      try {
-        const tenantAdminConnStr = `postgres://${parsedUrl.username}:${parsedUrl.password}@${parsedUrl.hostname}:${parsedUrl.port || 5432}/${tenant.db_name}`;
-        const adminMigPool = new Pool({ connectionString: tenantAdminConnStr, max: 1 });
-        await adminMigPool.query(`
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS force_password_change INTEGER DEFAULT 1;
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS aggregator_name TEXT DEFAULT NULL;
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name TEXT DEFAULT NULL;
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'inherit';
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_session_hours INTEGER DEFAULT NULL;
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_idle_mins INTEGER DEFAULT NULL;
-          ALTER TABLE users ADD COLUMN IF NOT EXISTS last_idle_signout BIGINT DEFAULT NULL;
-          ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'soc_shift_8h';
-          ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_lifetime_hours INTEGER DEFAULT 8;
-          ALTER TABLE settings ADD COLUMN IF NOT EXISTS idle_timeout_mins INTEGER DEFAULT 0;
-          GRANT ALL ON ALL TABLES IN SCHEMA public TO "${tenant.db_user}";
-          GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "${tenant.db_user}";
-        `);
-        await adminMigPool.end().catch(() => {});
-      } catch (migErr) {
-        console.warn(`[TenantDB:${tenantId}] Superuser schema migration note:`, migErr.message);
-      }
       pool.query(`
         ALTER TABLE fw_events ALTER COLUMN src_country TYPE VARCHAR(100);
         ALTER TABLE fw_events ALTER COLUMN dst_country TYPE VARCHAR(100);
