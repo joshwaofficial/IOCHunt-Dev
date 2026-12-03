@@ -4,6 +4,7 @@
 
 const { DateTime } = require('luxon');
 const { getSmtpConfig, createTransporter } = require('./emailHelper');
+const { escapeHtml } = require('./inputValidator');
 
 /**
  * Formats event log timestamps cleanly in local IST (Asia/Kolkata) to match the dashboard table.
@@ -86,9 +87,9 @@ async function sendCriticalAlertEmail({ events, recipients, queryFn, tenantId = 
     let rowsHtml = '';
     for (const e of mEvents) {
       const formattedTs = formatLogTimestamp(e.ts);
-      const tagStr = (e.tag || 'CRITICAL').toUpperCase();
-      const catStr = (e.category || 'SECURITY').toUpperCase();
-      const safeMsg = (e.message || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const tagStr = escapeHtml((e.tag || 'CRITICAL').toUpperCase());
+      const catStr = escapeHtml((e.category || 'SECURITY').toUpperCase());
+      const safeMsg = escapeHtml(e.message || '');
 
       rowsHtml += `
         <tr style="border-bottom: 1px solid #e2e8f0; background-color: #ffffff;">
@@ -105,7 +106,7 @@ async function sendCriticalAlertEmail({ events, recipients, queryFn, tenantId = 
     machineBlocksHtml += `
       <div style="margin-bottom: 24px; background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0,0,0,0.05);">
         <div style="background: #f8fafc; padding: 12px 16px; font-size: 13px; font-weight: 700; color: #0f172a; display: flex; align-items: center; border-bottom: 1px solid #e2e8f0;">
-          💻 Machine: <span style="color: #0284c7; margin-left: 6px; font-family: monospace; font-size: 14px;">${mName}</span>
+          💻 Machine: <span style="color: #0284c7; margin-left: 6px; font-family: monospace; font-size: 14px;">${escapeHtml(mName)}</span>
           <span style="margin-left: auto; background: #dc2626; color: #ffffff; padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 700;">${mEvents.length} alert${mEvents.length > 1 ? 's' : ''}</span>
         </div>
         <table style="width: 100%; border-collapse: collapse; text-align: left;">
@@ -148,7 +149,7 @@ async function sendCriticalAlertEmail({ events, recipients, queryFn, tenantId = 
     <div style="background: #f8fafc; padding: 14px 28px; border-bottom: 1px solid #e2e8f0; display: flex; flex-wrap: wrap; gap: 20px; font-size: 12px;">
       <div>
         <span style="color: #64748b; text-transform: uppercase; font-size: 10px; font-weight: 700; display: block;">Tenant ID</span>
-        <span style="color: #0f172a; font-family: monospace; font-weight: 700; font-size: 13px;">${tenantId}</span>
+        <span style="color: #0f172a; font-family: monospace; font-weight: 700; font-size: 13px;">${escapeHtml(tenantId)}</span>
       </div>
       <div style="margin-left: 16px;">
         <span style="color: #64748b; text-transform: uppercase; font-size: 10px; font-weight: 700; display: block;">Total Critical Logs</span>
@@ -182,7 +183,7 @@ async function sendCriticalAlertEmail({ events, recipients, queryFn, tenantId = 
 
     <!-- Light Footer -->
     <div style="background: #f8fafc; padding: 14px 28px; text-align: center; font-size: 11px; color: #64748b; border-top: 1px solid #e2e8f0;">
-      IOC Hunt Automated SOC Alert System &nbsp;|&nbsp; Tenant: <strong style="color: #334155;">${tenantId}</strong>
+      IOC Hunt Automated SOC Alert System &nbsp;|&nbsp; Tenant: <strong style="color: #334155;">${escapeHtml(tenantId)}</strong>
     </div>
 
   </div>

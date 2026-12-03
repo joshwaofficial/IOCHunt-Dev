@@ -1,6 +1,7 @@
 import React, { useRef, useMemo, useEffect, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
 import AllEventsModal from './AllEventsModal';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 const EventTimeline = ({ data }) => {
   const chartRef = useRef(null);
@@ -60,11 +61,11 @@ const EventTimeline = ({ data }) => {
         borderWidth: 1,
         padding: [12, 16],
         formatter: function(params) {
-          let html = `<div style="font-weight:800;margin-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px;font-size:13px;">${params[0].axisValue}</div>`;
+          let html = `<div style="font-weight:800;margin-bottom:10px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px;font-size:13px;">${escapeHtml(params[0].axisValue)}</div>`;
           params.forEach(p => {
             html += `<div style="display:flex;justify-content:space-between;align-items:center;gap:24px;margin-bottom:6px;font-size:12px;">
-              <span style="color:#cbd5e1">${p.marker} ${p.seriesName}</span>
-              <span style="font-weight:700;color:#fff">${p.value}</span>
+              <span style="color:#cbd5e1">${p.marker} ${escapeHtml(p.seriesName)}</span>
+              <span style="font-weight:700;color:#fff">${escapeHtml(p.value)}</span>
             </div>`;
           });
           html += `<div style="margin-top:12px;padding-top:10px;border-top:1px dashed rgba(255,255,255,0.2);font-size:11px;color:#60a5fa;text-align:center;font-weight:600;">

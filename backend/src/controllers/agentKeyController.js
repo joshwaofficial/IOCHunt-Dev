@@ -4,7 +4,7 @@
 
 const agentKeyService = require('../services/agentKeyService');
 const { logSecurityEvent, EVENTS, SEVERITY } = require('../utils/securityLogger');
-const { isInteger, isString, sanitizeText, isEmail } = require('../utils/inputValidator');
+const { isInteger, isString, sanitizeText, isEmail, escapeHtml, sanitizeCsvCell } = require('../utils/inputValidator');
 const { getSmtpConfig, createTransporter } = require('../utils/emailHelper');
 
 /**
@@ -244,13 +244,14 @@ async function emailKeys(req, res) {
       });
     }
 
-    // Build the CSV Keyfile content with ONE single key column
+    // Build the CSV Keyfile content with ONE single key column (CSV formula injection neutralized)
     const csvHeader = 'Agent_API_Key,Status,Label,CreatedAt\n';
     const csvRows = keys.map(k => {
-      const safeKey = typeof k.key === 'string' ? k.key : '';
-      const safeStatus = typeof k.status === 'string' ? k.status : 'pending';
-      const safeLabel = typeof k.label === 'string' ? k.label.replace(/"/g, '""') : (typeof label === 'string' ? label.replace(/"/g, '""') : '');
-      const safeCreated = k.createdAt || new Date().toISOString();
+      const safeKey = sanitizeCsvCell(typeof k.key === 'string' ? k.key : '');
+      const safeStatus = sanitizeCsvCell(typeof k.status === 'string' ? k.status : 'pending');
+      const rawLabel = typeof k.label === 'string' ? k.label : (typeof label === 'string' ? label : '');
+      const safeLabel = sanitizeCsvCell(rawLabel);
+      const safeCreated = sanitizeCsvCell(k.createdAt || new Date().toISOString());
       return `"${safeKey}","${safeStatus}","${safeLabel}","${safeCreated}"`;
     }).join('\n');
     const csvContent = csvHeader + csvRows;
@@ -300,7 +301,7 @@ async function emailKeys(req, res) {
 
       <p style="font-size: 13px; color: #cbd5e1; line-height: 1.6; margin-top: 0;">
         Hello, this is an automated dispatch from the <strong>IOC Hunt Central Server</strong>.
-        A batch of <strong>${keys.length} cryptographic agent authentication keys</strong> has been provisioned by administrator <strong>${username}</strong>.
+        A batch of <strong>${keys.length} cryptographic agent authentication keys</strong> has been provisioned by administrator <strong>${escapeHtml(username)}</strong>.
       </p>
 
       <div class="alert-box">
@@ -317,16 +318,16 @@ async function emailKeys(req, res) {
         </tr>
         <tr>
           <td class="label">PROVISIONED BY:</td>
-          <td class="value">${username}</td>
+          <td class="value">${escapeHtml(username)}</td>
         </tr>
         <tr>
           <td class="label">DATE & TIME:</td>
           <td class="value">${new Date().toUTCString()}</td>
         </tr>
-        ${label ? `<tr><td class="label">LABEL / FLEET:</td><td class="value">${label}</td></tr>` : ''}
+        ${label ? `<tr><td class="label">LABEL / FLEET:</td><td class="value">${escapeHtml(label)}</td></tr>` : ''}
         <tr>
           <td class="label">ATTACHED FILE:</td>
-          <td class="value">${filename}</td>
+          <td class="value">${escapeHtml(filename)}</td>
         </tr>
       </table>
 

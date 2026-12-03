@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 const DEFAULT_CAT_COLORS = {
   FIREWALL: '#06b6d4',
@@ -82,7 +83,7 @@ export default function ReportCategoryChart({ byCategory = [], totalEvents = 0, 
           return `
             <div style="display:flex; align-items:center; gap:6px; font-weight:700; margin-bottom:4px; font-size:12px; color:${textColor}">
               <span style="display:inline-block; width:8px; height:8px; border-radius:50%; background:${params.color};"></span>
-              ${params.name}
+              ${escapeHtml(params.name)}
             </div>
             <div style="font-size:11px; color:${mutedTextColor}; display:flex; justify-content:space-between; gap:16px;">
               <span>Count: <b style="color:${textColor}; font-family:monospace;">${Number(params.value).toLocaleString()}</b></span>

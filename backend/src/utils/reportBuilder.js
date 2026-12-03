@@ -4,6 +4,7 @@ const db = require('../config/db');
 const { getSmtpConfig, createTransporter } = require('./emailHelper');
 const { generatePdfReport } = require('./pdfReportBuilder');
 const { parseUsbEvent } = require('./eventParsers');
+const { escapeHtml } = require('./inputValidator');
 
 function formatTs(ts) {
   if (!ts) return '';
@@ -1729,20 +1730,20 @@ async function generateAndSendReport(schedule, queryFn = null, isManual = false)
     </div>
     <h1>IOC HUNT EXECUTIVE REPORT</h1>
     <div class="meta">
-      <b>Schedule:</b> ${schedule.name}<br>
-      <b>Period:</b> ${durLabel}<br>
-      <b>Filters:</b> Branch: ${schedule.aggregator || 'All'} | Machine: ${schedule.machine || 'All'}
+      <b>Schedule:</b> ${escapeHtml(schedule.name)}<br>
+      <b>Period:</b> ${escapeHtml(durLabel)}<br>
+      <b>Filters:</b> Branch: ${escapeHtml(schedule.aggregator || 'All')} | Machine: ${escapeHtml(schedule.machine || 'All')}
     </div>
   </div>
 
   <div class="pdf-banner">
     <div class="title">📄 Continuous Executive Report (PDF) Attached:</div>
-    <div class="desc">A dynamic vector report with Command Center Velocity Timelines, Donut Visualizations, and Fleet Tracking is attached: <b>IOCHunt_${(schedule.name || 'Report').replace(/[^a-zA-Z0-9_-]/g, '_')}_Executive_Report_${now.toISOString().slice(0, 10)}.pdf</b></div>
+    <div class="desc">A dynamic vector report with Command Center Velocity Timelines, Donut Visualizations, and Fleet Tracking is attached: <b>IOCHunt_${escapeHtml((schedule.name || 'Report').replace(/[^a-zA-Z0-9_-]/g, '_'))}_Executive_Report_${now.toISOString().slice(0, 10)}.pdf</b></div>
   </div>
 
   <div class="threat">
-    <div class="threat-l">${threatLevel} THREAT POSTURE</div>
-    <p class="threat-p">${narrative}</p>
+    <div class="threat-l">${escapeHtml(threatLevel)} THREAT POSTURE</div>
+    <p class="threat-p">${escapeHtml(narrative)}</p>
   </div>
 
   <div class="section">
@@ -1797,11 +1798,11 @@ async function generateAndSendReport(schedule, queryFn = null, isManual = false)
         <tbody>`;
     topMachines.forEach(m => {
       html += `<tr>
-        <td style="font-weight:700;color:#2563eb">${m.machine}</td>
-        <td style="color:#64748b;font-family:monospace">${m.ip}</td>
-        <td style="font-weight:600">${m.user}</td>
+        <td style="font-weight:700;color:#2563eb">${escapeHtml(m.machine)}</td>
+        <td style="color:#64748b;font-family:monospace">${escapeHtml(m.ip)}</td>
+        <td style="font-weight:600">${escapeHtml(m.user)}</td>
         <td><span class="badge ${m.crit_count > 0 ? 'crit' : 'high'}">${m.crit_count}</span></td>
-        <td style="color:#334155">${m.top_tag}</td>
+        <td style="color:#334155">${escapeHtml(m.top_tag)}</td>
       </tr>`;
     });
     html += `</tbody></table></div>`;
@@ -1823,11 +1824,11 @@ async function generateAndSendReport(schedule, queryFn = null, isManual = false)
         <tbody>`;
     fleet.staleList.forEach(s => {
       html += `<tr>
-        <td style="font-weight:700;color:#2563eb">${s.name}</td>
-        <td style="color:#64748b;font-family:monospace">${s.ip}</td>
-        <td>${s.os}</td>
-        <td style="color:#64748b">${s.last_seen}</td>
-        <td style="color:#dc2626;font-weight:700">${s.offlineStr}</td>
+        <td style="font-weight:700;color:#2563eb">${escapeHtml(s.name)}</td>
+        <td style="color:#64748b;font-family:monospace">${escapeHtml(s.ip)}</td>
+        <td>${escapeHtml(s.os)}</td>
+        <td style="color:#64748b">${escapeHtml(s.last_seen)}</td>
+        <td style="color:#dc2626;font-weight:700">${escapeHtml(s.offlineStr)}</td>
       </tr>`;
     });
     html += `</tbody></table></div>`;

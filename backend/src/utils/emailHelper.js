@@ -1,6 +1,7 @@
 const nodemailer = require('nodemailer');
 const db = require('../config/db');
 const { decryptText } = require('./cryptoHelper');
+const { escapeHtml } = require('./inputValidator');
 
 async function getSmtpConfig(queryFn) {
   const q = queryFn || db.query.bind(db);
@@ -101,22 +102,22 @@ async function sendAssignmentEmail(incident, assignedTo, queryFn = null, tenantI
     <div style="padding: 24px;">
       <div style="margin-bottom: 16px;">
         <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.8px; display: block; margin-bottom: 2px;">Incident ID & Title</span>
-        <strong style="font-size: 15px; color: #0f172a;">#${incident.id} — ${incident.title}</strong>
+        <strong style="font-size: 15px; color: #0f172a;">#${escapeHtml(incident.id)} — ${escapeHtml(incident.title)}</strong>
       </div>
 
       <div style="display: flex; gap: 16px; margin-bottom: 16px; background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0;">
         <div style="flex: 1;">
           <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; display: block;">Priority</span>
-          <span style="font-weight: 800; font-size: 12px; color: ${incident.priority === 'P1' ? '#dc2626' : incident.priority === 'P2' ? '#ea580c' : '#ca8a04'}; font-family: monospace;">${prio}</span>
+          <span style="font-weight: 800; font-size: 12px; color: ${incident.priority === 'P1' ? '#dc2626' : incident.priority === 'P2' ? '#ea580c' : '#ca8a04'}; font-family: monospace;">${escapeHtml(prio)}</span>
         </div>
         <div style="flex: 1;">
           <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; display: block;">Status</span>
-          <span style="font-weight: 700; font-size: 12px; color: #0f172a; font-family: monospace;">${String(incident.status).toUpperCase()}</span>
+          <span style="font-weight: 700; font-size: 12px; color: #0f172a; font-family: monospace;">${escapeHtml(String(incident.status).toUpperCase())}</span>
         </div>
         ${incident.machine ? `
         <div style="flex: 1;">
           <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; display: block;">Affected Machine</span>
-          <span style="font-weight: 700; font-size: 12px; color: #0284c7; font-family: monospace;">${incident.machine}</span>
+          <span style="font-weight: 700; font-size: 12px; color: #0284c7; font-family: monospace;">${escapeHtml(incident.machine)}</span>
         </div>` : ''}
       </div>
 
@@ -124,7 +125,7 @@ async function sendAssignmentEmail(incident, assignedTo, queryFn = null, tenantI
       <div style="margin-bottom: 20px;">
         <span style="font-size: 10px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.8px; display: block; margin-bottom: 4px;">Description</span>
         <div style="background: #f1f5f9; border: 1px solid #cbd5e1; border-radius: 6px; padding: 12px; font-size: 12px; color: #334155; line-height: 1.6; font-family: monospace; word-break: break-all;">
-          ${(incident.description || '').replace(/</g, '&lt;').replace(/>/g, '&gt;')}
+          ${escapeHtml(incident.description || '')}
         </div>
       </div>` : ''}
 
@@ -175,12 +176,12 @@ body{font-family:Arial,sans-serif;background:#0d111d;padding:20px;color:#e2e8f0}
 </style></head><body>
 <div class="card">
   <div class="hdr"><h1>⚠️ IOC Hunt — New Device Login Detected</h1></div>
-  <p style="font-size:13px;color:#cbd5e1;margin-bottom:16px">Hello <strong>${username}</strong>,</p>
+  <p style="font-size:13px;color:#cbd5e1;margin-bottom:16px">Hello <strong>${escapeHtml(username)}</strong>,</p>
   <p style="font-size:13px;color:#cbd5e1;line-height:1.5">Your IOC Hunt account was accessed from a new device or browser, and any existing active session was disconnected.</p>
   <div style="background:#0f131f;border:1px solid #1e2538;border-radius:8px;padding:14px;margin:16px 0">
-    <div class="field"><span class="label">IP Address</span><span class="val">${ip || 'Unknown'}</span></div>
-    <div class="field"><span class="label">Date & Time</span><span class="val">${formattedTime}</span></div>
-    <div class="field"><span class="label">Device / Browser</span><span style="font-size:11px;color:#94a3b8;word-break:break-all">${userAgent ? userAgent.slice(0, 150) : 'Unknown'}</span></div>
+    <div class="field"><span class="label">IP Address</span><span class="val">${escapeHtml(ip || 'Unknown')}</span></div>
+    <div class="field"><span class="label">Date & Time</span><span class="val">${escapeHtml(formattedTime)}</span></div>
+    <div class="field"><span class="label">Device / Browser</span><span style="font-size:11px;color:#94a3b8;word-break:break-all">${escapeHtml(userAgent ? userAgent.slice(0, 150) : 'Unknown')}</span></div>
   </div>
   <div class="alert-box">
     <strong>Did you perform this login?</strong><br>

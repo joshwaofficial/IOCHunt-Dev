@@ -5,6 +5,7 @@ import ReportTimelineChart from '../components/reports/ReportTimelineChart';
 import ReportCategoryChart from '../components/reports/ReportCategoryChart';
 import ReportMachineRiskChart from '../components/reports/ReportMachineRiskChart';
 import { generateTimelineSvg, generateCategoryMatrixSvg, generateMachineRiskSvg } from '../components/reports/reportSvgCharts';
+import { escapeHtml } from '../utils/escapeHtml';
 
 const catColors = { 
   FIREWALL: '#06b6d4',
@@ -285,13 +286,13 @@ export default function Reports() {
 
     const periodLabel = getFormattedReportPeriod(f);
     html += `<h1>IOC HUNT FIREWALL SECURITY REPORT</h1>
-      <div class="meta">Period: <b>${periodLabel}</b> &nbsp;|&nbsp; Device: <b>${f.device}</b>
-      &nbsp;|&nbsp; Branch: <b>${f.aggregator}</b> &nbsp;|&nbsp; Action: <b>${f.action}</b>
-      &nbsp;|&nbsp; Generated: <b>${new Date(d.generated).toLocaleString()}</b></div>`;
+      <div class="meta">Period: <b>${escapeHtml(periodLabel)}</b> &nbsp;|&nbsp; Device: <b>${escapeHtml(f.device)}</b>
+      &nbsp;|&nbsp; Branch: <b>${escapeHtml(f.aggregator)}</b> &nbsp;|&nbsp; Action: <b>${escapeHtml(f.action)}</b>
+      &nbsp;|&nbsp; Generated: <b>${escapeHtml(new Date(d.generated).toLocaleString())}</b></div>`;
 
     html += `<div class="threat-box">
       <div><div style="font-size:9px;color:#6b82a0;letter-spacing:1px;margin-bottom:3px">THREAT LEVEL</div>
-      <div class="threat-level">${d.threat_level}</div></div>
+      <div class="threat-level">${escapeHtml(d.threat_level)}</div></div>
       <div class="threat-desc"><b>${(sum.total || 0).toLocaleString()}</b> total connections recorded.
       <b>${(sum.denied || 0).toLocaleString()}</b> denied/dropped connections.
       <b>${(sum.totalAlerts || 0).toLocaleString()}</b> security alerts detected 
@@ -320,13 +321,13 @@ export default function Reports() {
       alerts.forEach(a => {
         const sc = a.severity === 'critical' ? 'c' : a.severity === 'high' ? 'h' : a.severity === 'medium' ? 'm' : 'l';
         html += `<tr>
-          <td style="font-family:monospace">${a.ts ? new Date(a.ts).toLocaleString() : ''}</td>
-          <td style="font-family:monospace;color:#d97706"><b>${a.logid || '-'}</b></td>
-          <td><b>${a.machine || '-'}</b></td>
-          <td><span class="badge ${sc}">${a.alertType || 'Alert'}</span></td>
-          <td>${a.user !== '-' ? a.user + ' / ' : ''}${a.src_ip || '-'}</td>
-          <td><span class="badge ${sc}">${(a.severity || 'info').toUpperCase()}</span></td>
-          <td>${a.displayMsg || ''}</td>
+          <td style="font-family:monospace">${a.ts ? escapeHtml(new Date(a.ts).toLocaleString()) : ''}</td>
+          <td style="font-family:monospace;color:#d97706"><b>${escapeHtml(a.logid || '-')}</b></td>
+          <td><b>${escapeHtml(a.machine || '-')}</b></td>
+          <td><span class="badge ${sc}">${escapeHtml(a.alertType || 'Alert')}</span></td>
+          <td>${a.user !== '-' ? escapeHtml(a.user) + ' / ' : ''}${escapeHtml(a.src_ip || '-')}</td>
+          <td><span class="badge ${sc}">${escapeHtml((a.severity || 'info').toUpperCase())}</span></td>
+          <td>${escapeHtml(a.displayMsg || '')}</td>
         </tr>`;
       });
       html += `</tbody></table>`;
@@ -340,16 +341,16 @@ export default function Reports() {
         const totalB = (c.sent_byte || 0) + (c.rcvd_byte || 0);
         const bStr = totalB > 1048576 ? (totalB / 1048576).toFixed(1) + 'MB' : totalB > 1024 ? (totalB / 1024).toFixed(0) + 'KB' : totalB + 'B';
         html += `<tr>
-          <td style="font-family:monospace">${c.ts ? new Date(c.ts).toLocaleString() : ''}</td>
-          <td>${c.machine || '-'}</td>
-          <td style="font-family:monospace">${c.src_ip || ''}:${c.src_port || ''}</td>
-          <td style="font-family:monospace">${c.dst_ip || ''}:${c.dst_port || ''}</td>
-          <td>${c.service || '-'}</td>
-          <td><span class="badge ${actClass}">${(c.action || 'accept').toUpperCase()}</span></td>
-          <td>${c.proto || '-'}</td>
-          <td>${bStr}</td>
-          <td>${c.country || '-'}</td>
-          <td>${c.severity || 'low'}</td>
+          <td style="font-family:monospace">${c.ts ? escapeHtml(new Date(c.ts).toLocaleString()) : ''}</td>
+          <td>${escapeHtml(c.machine || '-')}</td>
+          <td style="font-family:monospace">${escapeHtml(c.src_ip || '')}:${escapeHtml(c.src_port || '')}</td>
+          <td style="font-family:monospace">${escapeHtml(c.dst_ip || '')}:${escapeHtml(c.dst_port || '')}</td>
+          <td>${escapeHtml(c.service || '-')}</td>
+          <td><span class="badge ${actClass}">${escapeHtml((c.action || 'accept').toUpperCase())}</span></td>
+          <td>${escapeHtml(c.proto || '-')}</td>
+          <td>${escapeHtml(bStr)}</td>
+          <td>${escapeHtml(c.country || '-')}</td>
+          <td>${escapeHtml(c.severity || 'low')}</td>
         </tr>`;
       });
       html += `</tbody></table>`;
@@ -370,7 +371,7 @@ export default function Reports() {
             <tbody>`;
         topSrc.forEach(r => {
           html += `<tr>
-            <td style="font-family:monospace;font-weight:700;color:#ea580c">${r.src_ip || 'Unknown'}</td>
+            <td style="font-family:monospace;font-weight:700;color:#ea580c">${escapeHtml(r.src_ip || 'Unknown')}</td>
             <td style="text-align:right;font-weight:700;color:#1a2540">${Number(r.n).toLocaleString()}</td>
           </tr>`;
         });
@@ -385,7 +386,7 @@ export default function Reports() {
             <tbody>`;
         topServices.forEach(r => {
           html += `<tr>
-            <td style="font-family:monospace;font-weight:700;color:#2563eb">${r.service || 'Unknown'}</td>
+            <td style="font-family:monospace;font-weight:700;color:#2563eb">${escapeHtml(r.service || 'Unknown')}</td>
             <td style="text-align:right;font-weight:700;color:#1a2540">${Number(r.n).toLocaleString()}</td>
           </tr>`;
         });
@@ -536,14 +537,14 @@ export default function Reports() {
       </style></head><body>`;
 
     html += `<h1>IOC HUNT SECURITY REPORT</h1>
-      <div class="meta">Period: <b>${durLabel}</b> &nbsp;|&nbsp; Machine: <b>${f.machine || 'All Machines'}</b>
-      ${f.severity ? ` &nbsp;|&nbsp; Severity: <b>${f.severity}</b>` : ''}
-      ${f.category ? ` &nbsp;|&nbsp; Category: <b>${Array.isArray(f.category) ? f.category.join(', ') : f.category}</b>` : ''}
-      &nbsp;|&nbsp; Generated: <b>${new Date(d.generated).toLocaleString()}</b></div>`;
+      <div class="meta">Period: <b>${escapeHtml(durLabel)}</b> &nbsp;|&nbsp; Machine: <b>${escapeHtml(f.machine || 'All Machines')}</b>
+      ${f.severity ? ` &nbsp;|&nbsp; Severity: <b>${escapeHtml(f.severity)}</b>` : ''}
+      ${f.category ? ` &nbsp;|&nbsp; Category: <b>${escapeHtml(Array.isArray(f.category) ? f.category.join(', ') : f.category)}</b>` : ''}
+      &nbsp;|&nbsp; Generated: <b>${escapeHtml(new Date(d.generated).toLocaleString())}</b></div>`;
 
     html += `<div class="threat-box">
       <div><div style="font-size:9px;color:#6b82a0;letter-spacing:1px;margin-bottom:3px">THREAT LEVEL</div>
-      <div class="threat-level">${threatLevel}</div></div>
+      <div class="threat-level">${escapeHtml(threatLevel)}</div></div>
       <div class="threat-desc"><b>${(ev.total || 0).toLocaleString()}</b> security events recorded.
       ${critCount ? `<b style="color:#ef4444">${critCount} critical</b>, ` : ''}
       <b style="color:#f97316">${highCount} high</b> severity events.
@@ -628,16 +629,16 @@ export default function Reports() {
 
           html += `<tr>
             <td>
-              <b style="color:#2563eb">${u.label || u.machine}</b>
-              ${u.label && u.label !== u.machine ? `<div style="font-size:8px; color:#64748b;">${u.machine}</div>` : ''}
+              <b style="color:#2563eb">${escapeHtml(u.label || u.machine)}</b>
+              ${u.label && u.label !== u.machine ? `<div style="font-size:8px; color:#64748b;">${escapeHtml(u.machine)}</div>` : ''}
             </td>
-            <td>${u.aggregator_name || 'direct'} &nbsp;(${u.ip || '-'})</td>
-            <td><span style="color:#7c3aed">${u.group_name || 'Ungrouped'}</span></td>
+            <td>${escapeHtml(u.aggregator_name || 'direct')} &nbsp;(${escapeHtml(u.ip || '-')})</td>
+            <td><span style="color:#7c3aed">${escapeHtml(u.group_name || 'Ungrouped')}</span></td>
             <td>${confBadge}</td>
             <td>${stateText}</td>
             <td>${compBadge}</td>
             <td>${usbEvText}</td>
-            <td style="font-size:9px">${syncText}</td>
+            <td style="font-size:9px">${escapeHtml(syncText)}</td>
           </tr>`;
         });
         html += `</tbody></table>`;
@@ -679,9 +680,9 @@ export default function Reports() {
         const riskPct = Math.min(100, (m.critical || 0) * 10 + (m.high || 0) * 3);
         const riskCol = riskPct >= 50 ? '#ef4444' : riskPct >= 20 ? '#f97316' : riskPct >= 5 ? '#ca8a04' : '#16a34a';
         html += `<tr>
-          <td><b style="color:#2563eb">${m.label || m.id || m.machine}</b></td>
-          <td style="color:#4a5578; font-family:monospace">${m.ip || '-'}</td>
-          <td><span style="color:${sc}; font-weight:700">● ${m.status || 'Active'}</span></td>
+          <td><b style="color:#2563eb">${escapeHtml(m.label || m.id || m.machine)}</b></td>
+          <td style="color:#4a5578; font-family:monospace">${escapeHtml(m.ip || '-')}</td>
+          <td><span style="color:${sc}; font-weight:700">● ${escapeHtml(m.status || 'Active')}</span></td>
           <td>${(m.event_count || 0).toLocaleString()}</td>
           <td><span class="badge c">${m.critical || 0}</span></td>
           <td><span class="badge h">${m.high || 0}</span></td>
@@ -701,17 +702,17 @@ export default function Reports() {
     const eventsToRender = ev.items || ev.critical || [];
     if (eventsToRender.length) {
       const sectionTitle = f.severity 
-        ? `${f.severity.charAt(0).toUpperCase() + f.severity.slice(1)} Events` 
+        ? `${escapeHtml(f.severity.charAt(0).toUpperCase() + f.severity.slice(1))} Events` 
         : 'Security Events';
       html += `<h2>${sectionTitle} (${eventsToRender.length.toLocaleString()} events)</h2><table><thead><tr><th>Time</th><th>Machine</th><th>Sev</th><th>Category</th><th>Tag</th><th>Message</th></tr></thead><tbody>`;
       eventsToRender.forEach(e => {
         const sevClass = (e.severity || 'l').toLowerCase().charAt(0);
-        html += `<tr><td style="white-space:nowrap;color:#4a5578">${e.ts ? new Date(e.ts).toLocaleString('sv-SE').slice(0, 16).replace('T', ' ') : ''}</td>
-          <td style="color:#2563eb;font-weight:700">${e.machine}</td>
-          <td><span class="badge ${sevClass}">${e.severity}</span></td>
-          <td style="color:#4a5578">${e.category}</td>
-          <td style="color:#7c3aed;font-size:9px">${e.tag || ''}</td>
-          <td>${(e.message || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 120)}</td></tr>`;
+        html += `<tr><td style="white-space:nowrap;color:#4a5578">${e.ts ? escapeHtml(new Date(e.ts).toLocaleString('sv-SE').slice(0, 16).replace('T', ' ')) : ''}</td>
+          <td style="color:#2563eb;font-weight:700">${escapeHtml(e.machine)}</td>
+          <td><span class="badge ${sevClass}">${escapeHtml(e.severity)}</span></td>
+          <td style="color:#4a5578">${escapeHtml(e.category)}</td>
+          <td style="color:#7c3aed;font-size:9px">${escapeHtml(e.tag || '')}</td>
+          <td>${escapeHtml((e.message || '').slice(0, 120))}</td></tr>`;
       });
       html += `</tbody></table>`;
     }
@@ -719,11 +720,11 @@ export default function Reports() {
     if ((d.ad_attacks || []).length) {
       html += `<h2>AD Attack Indicators</h2><table><thead><tr><th>Time</th><th>Machine</th><th>Severity</th><th>Tag</th><th>Message</th></tr></thead><tbody>`;
       d.ad_attacks.forEach(e => {
-        html += `<tr><td style="white-space:nowrap;color:#4a5578">${e.ts ? new Date(e.ts).toLocaleString('sv-SE').slice(0, 16).replace('T', ' ') : ''}</td>
-          <td style="color:#2563eb;font-weight:700">${e.machine}</td>
-          <td><span class="badge ad">${e.severity}</span></td>
-          <td style="color:#7c3aed;font-size:9px">${e.tag}</td>
-          <td>${(e.message || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 120)}</td></tr>`;
+        html += `<tr><td style="white-space:nowrap;color:#4a5578">${e.ts ? escapeHtml(new Date(e.ts).toLocaleString('sv-SE').slice(0, 16).replace('T', ' ')) : ''}</td>
+          <td style="color:#2563eb;font-weight:700">${escapeHtml(e.machine)}</td>
+          <td><span class="badge ad">${escapeHtml(e.severity)}</span></td>
+          <td style="color:#7c3aed;font-size:9px">${escapeHtml(e.tag)}</td>
+          <td>${escapeHtml((e.message || '').slice(0, 120))}</td></tr>`;
       });
       html += `</tbody></table>`;
     }
@@ -731,11 +732,11 @@ export default function Reports() {
     if ((d.user_events || []).length) {
       html += `<h2>Account Changes</h2><table><thead><tr><th>Time</th><th>Machine</th><th>Severity</th><th>Tag</th><th>Message</th></tr></thead><tbody>`;
       d.user_events.forEach(e => {
-        html += `<tr><td style="white-space:nowrap;color:#4a5578">${e.ts ? new Date(e.ts).toLocaleString('sv-SE').slice(0, 16).replace('T', ' ') : ''}</td>
-          <td style="color:#2563eb;font-weight:700">${e.machine}</td>
-          <td><span class="badge ${e.severity === 'critical' ? 'c' : e.severity === 'high' ? 'h' : 'l'}">${e.severity}</span></td>
-          <td style="font-size:9px;color:#4a5578">${e.tag}</td>
-          <td>${(e.message || '').replace(/</g, '&lt;').replace(/>/g, '&gt;').slice(0, 120)}</td></tr>`;
+        html += `<tr><td style="white-space:nowrap;color:#4a5578">${e.ts ? escapeHtml(new Date(e.ts).toLocaleString('sv-SE').slice(0, 16).replace('T', ' ')) : ''}</td>
+          <td style="color:#2563eb;font-weight:700">${escapeHtml(e.machine)}</td>
+          <td><span class="badge ${e.severity === 'critical' ? 'c' : e.severity === 'high' ? 'h' : 'l'}">${escapeHtml(e.severity)}</span></td>
+          <td style="font-size:9px;color:#4a5578">${escapeHtml(e.tag)}</td>
+          <td>${escapeHtml((e.message || '').slice(0, 120))}</td></tr>`;
       });
       html += `</tbody></table>`;
     }
@@ -746,7 +747,7 @@ export default function Reports() {
           <h3 style="font-size:10px;text-transform:uppercase;color:#6b82a0;margin:0 0 8px">Top Source IPs</h3>
           <table><thead><tr><th>IP Address</th><th>Count</th></tr></thead><tbody>`;
       (d.firewall.topSrc || []).forEach(r => {
-        html += `<tr><td style="color:#ef4444;font-weight:700">${r.src_ip || 'Unknown'}</td><td>${r.n.toLocaleString()}</td></tr>`;
+        html += `<tr><td style="color:#ef4444;font-weight:700">${escapeHtml(r.src_ip || 'Unknown')}</td><td>${r.n.toLocaleString()}</td></tr>`;
       });
       html += `</tbody></table>
         </div>
@@ -754,7 +755,7 @@ export default function Reports() {
           <h3 style="font-size:10px;text-transform:uppercase;color:#6b82a0;margin:0 0 8px">By Action</h3>
           <table><thead><tr><th>Action</th><th>Count</th></tr></thead><tbody>`;
       (d.firewall.byAction || []).forEach(r => {
-        html += `<tr><td><span class="badge ${r.action === 'deny' || r.action === 'drop' ? 'c' : 'l'}">${r.action || 'Unknown'}</span></td><td>${r.n.toLocaleString()}</td></tr>`;
+        html += `<tr><td><span class="badge ${r.action === 'deny' || r.action === 'drop' ? 'c' : 'l'}">${escapeHtml(r.action || 'Unknown')}</span></td><td>${r.n.toLocaleString()}</td></tr>`;
       });
       html += `</tbody></table>
         </div>
@@ -771,16 +772,16 @@ export default function Reports() {
           const attr = (e.cfgattr || '').replace(/(\w+)\[([^\]]*)\]/g, '$1=$2').replace(/\]\s*/g, ', ').replace(/,\s*$/, '');
           const actCol = e.action === 'add' ? '#16a34a' : e.action === 'delete' ? '#dc2626' : e.action === 'edit' ? '#d97706' : '#2563eb';
           html += `<tr>
-            <td style="white-space:nowrap;font-size:9px">${e.ts ? new Date(e.ts).toLocaleString('sv-SE').slice(0,16).replace('T',' ') : ''}</td>
-            <td style="color:#2563eb;font-weight:700;font-size:9px">${e.devname || '-'}</td>
-            <td style="color:#a855f7;font-weight:600;font-size:9px">${e.fw_user || '-'}</td>
-            <td style="font-size:9px">${e.fw_ui || e.src_ip || '-'}</td>
-            <td><span style="color:${actCol};font-weight:700;text-transform:uppercase;font-size:9px">${e.action || '-'}</span></td>
-            <td style="color:#0891b2;font-size:9px">${e.cfgpath || e.policy || '-'}</td>
-            <td style="font-size:9px">${e.cfgobj || '-'}</td>
-            <td style="font-size:8px;max-width:200px;word-break:break-word">${(attr || '-').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</td>
-            <td style="font-size:9px">${(e.msg || e.logdesc || '-').replace(/</g,'&lt;').replace(/>/g,'&gt;')}</td>
-            <td><span class="badge ${e.severity === 'critical' ? 'c' : e.severity === 'high' ? 'h' : 'l'}">${e.severity || 'info'}</span></td>
+            <td style="white-space:nowrap;font-size:9px">${e.ts ? escapeHtml(new Date(e.ts).toLocaleString('sv-SE').slice(0,16).replace('T',' ')) : ''}</td>
+            <td style="color:#2563eb;font-weight:700;font-size:9px">${escapeHtml(e.devname || '-')}</td>
+            <td style="color:#a855f7;font-weight:600;font-size:9px">${escapeHtml(e.fw_user || '-')}</td>
+            <td style="font-size:9px">${escapeHtml(e.fw_ui || e.src_ip || '-')}</td>
+            <td><span style="color:${actCol};font-weight:700;text-transform:uppercase;font-size:9px">${escapeHtml(e.action || '-')}</span></td>
+            <td style="color:#0891b2;font-size:9px">${escapeHtml(e.cfgpath || e.policy || '-')}</td>
+            <td style="font-size:9px">${escapeHtml(e.cfgobj || '-')}</td>
+            <td style="font-size:8px;max-width:200px;word-break:break-word">${escapeHtml(attr || '-')}</td>
+            <td style="font-size:9px">${escapeHtml(e.msg || e.logdesc || '-')}</td>
+            <td><span class="badge ${e.severity === 'critical' ? 'c' : e.severity === 'high' ? 'h' : 'l'}">${escapeHtml(e.severity || 'info')}</span></td>
           </tr>`;
         });
         html += `</tbody></table>`;
@@ -789,13 +790,15 @@ export default function Reports() {
 
 
 
-    html += `<div class="footer">IOC Hunt Security Report &nbsp;|&nbsp; ${f.machine || 'All Machines'} &nbsp;|&nbsp; ${durLabel} &nbsp;|&nbsp; Generated ${new Date(d.generated).toLocaleString()}</div></body></html>`;
+    html += `<div class="footer">IOC Hunt Security Report &nbsp;|&nbsp; ${escapeHtml(f.machine || 'All Machines')} &nbsp;|&nbsp; ${escapeHtml(durLabel)} &nbsp;|&nbsp; Generated ${escapeHtml(new Date(d.generated).toLocaleString())}</div></body></html>`;
 
     const w = window.open('', '_blank', 'width=900,height=700');
-    w.document.write(html);
-    w.document.close();
-    w.focus();
-    setTimeout(() => { w.print(); }, 600);
+    if (w) {
+      w.document.write(html);
+      w.document.close();
+      w.focus();
+      setTimeout(() => { w.print(); }, 600);
+    }
   };
 
   const renderReportUI = () => {

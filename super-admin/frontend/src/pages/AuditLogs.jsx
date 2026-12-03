@@ -26,15 +26,21 @@ export default function AuditLogs() {
       });
       const dataToExport = res.data?.logs || logs;
 
+      const safeCsvCell = (val) => {
+        let str = val === null || val === undefined ? '' : String(val);
+        if (/^[=+\-@\t\r]/.test(str)) str = `'${str}`;
+        return `"${str.replace(/"/g, '""')}"`;
+      };
+
       const headers = ['Timestamp (UTC)', 'Security Action', 'Actor', 'Target Tenant', 'Operational Detail', 'Source IP', 'Result'];
       const rows = dataToExport.map(log => [
-        `"${formatTimestamp(log.created_at)}"`,
-        `"${log.action || ''}"`,
-        `"${log.username || 'system'}"`,
-        `"${log.tenant_id || ''}"`,
-        `"${(log.detail || '').replace(/"/g, '""')}"`,
-        `"${log.ip_address || ''}"`,
-        `"${log.result || 'SUCCESS'}"`
+        safeCsvCell(formatTimestamp(log.created_at)),
+        safeCsvCell(log.action || ''),
+        safeCsvCell(log.username || 'system'),
+        safeCsvCell(log.tenant_id || ''),
+        safeCsvCell(log.detail || ''),
+        safeCsvCell(log.ip_address || ''),
+        safeCsvCell(log.result || 'SUCCESS')
       ]);
 
       const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');

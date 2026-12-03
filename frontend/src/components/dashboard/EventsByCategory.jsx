@@ -2,6 +2,7 @@ import React, { useRef, useMemo, useEffect, useState } from 'react';
 import ReactECharts from 'echarts-for-react';
 import AllEventsModal from './AllEventsModal';
 import { useTheme } from '../../context/ThemeContext';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 const EventsByCategory = ({ data }) => {
   const chartRef = useRef(null);
@@ -75,7 +76,7 @@ const EventsByCategory = ({ data }) => {
           return `
             <div style="font-weight: 700; margin-bottom: 4px; display: flex; align-items: center; gap: 6px; color: ${textColor}">
               <span style="display:inline-block; width: 8px; height: 8px; border-radius: 50%; background: ${params.color};"></span>
-              ${params.name}
+              ${escapeHtml(params.name)}
             </div>
             <div style="font-size: 11px; color: ${subTextColor};">
               Count: <b style="color: ${textColor}">${Number(params.value).toLocaleString()}</b> (${params.percent}%)

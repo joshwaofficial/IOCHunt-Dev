@@ -5,6 +5,8 @@
  * Renders smooth stacked cubic Bézier splines matching ECharts on-screen UI.
  */
 
+import { escapeHtml } from '../../utils/escapeHtml';
+
 function calculateNiceAxis(maxValue, targetSteps = 5) {
   if (maxValue <= 0) return { max: 10, step: 2, steps: 5 };
   const roughStep = maxValue / targetSteps;
@@ -66,7 +68,7 @@ export function generateTimelineSvg(hourlyData = [], filters = {}, periodLabel =
   if (!hourlyData || hourlyData.length === 0) {
     return `
       <div style="background:#f8faff; border:1px dashed #cbd5e1; border-radius:6px; padding:18px; text-align:center; color:#64748b; font-size:11px;">
-        No timeline events recorded during ${periodLabel || 'this period'}.
+        No timeline events recorded during ${escapeHtml(periodLabel) || 'this period'}.
       </div>
     `;
   }
@@ -247,13 +249,13 @@ export function generateTimelineSvg(hourlyData = [], filters = {}, periodLabel =
               </span>
               ${periodLabel ? `
                 <span style="font-size:9.5px; font-family:monospace; font-weight:700; padding:2px 8px; border-radius:10px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe;">
-                  ${periodLabel}
+                  ${escapeHtml(periodLabel)}
                 </span>
               ` : ''}
             </div>
             <div style="font-size:10px; color:#64748b; margin-top:3px;">
               Chronological security telemetry volume across the report window
-              ${peak && peak.stackTotal > 0 ? ` &bull; Peak: <b style="color:#0f172a; font-family:monospace;">${peak.stackTotal.toLocaleString()} events</b> at ${peak.time}` : ''}
+              ${peak && peak.stackTotal > 0 ? ` &bull; Peak: <b style="color:#0f172a; font-family:monospace;">${peak.stackTotal.toLocaleString()} events</b> at ${escapeHtml(peak.time)}` : ''}
             </div>
           </div>
         </div>
@@ -323,7 +325,7 @@ export function generateCategoryMatrixSvg(byCategory = [], totalEvents = 0, catC
         <div style="display:flex; justify-content:space-between; align-items:center; font-size:9.5px; margin-bottom:3px;">
           <span style="display:flex; align-items:center; gap:5px;">
             <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:${col}; flex-shrink:0;"></span>
-            <b style="color:#1e3a5f; letter-spacing:0.2px;">${c.category}</b>
+            <b style="color:#1e3a5f; letter-spacing:0.2px;">${escapeHtml(c.category)}</b>
           </span>
           <span style="font-family:monospace; font-size:9.5px;">
             <b style="color:#334155;">${c.n.toLocaleString()}</b>
@@ -455,7 +457,7 @@ export function generateMachineRiskSvg(machines = [], filters = {}) {
     const y = padT + idx * rowH + (rowH - barH) / 2;
     const displayName = p.name.length > 10 ? p.name.slice(0, 9) + '…' : p.name;
     const labelSvg = `
-      <text x="${padL - 8}" y="${y + barH / 2 + 3.5}" font-size="10" fill="#1e3a5f" font-weight="700" text-anchor="end" font-family="monospace">${displayName}</text>
+      <text x="${padL - 8}" y="${y + barH / 2 + 3.5}" font-size="10" fill="#1e3a5f" font-weight="700" text-anchor="end" font-family="monospace">${escapeHtml(displayName)}</text>
     `;
 
     const trackSvg = `<rect x="${padL}" y="${y}" width="${plotW}" height="${barH}" fill="#f8fafc" rx="3" />`;

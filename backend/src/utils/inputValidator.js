@@ -30,13 +30,25 @@ function stripControlChars(str) {
  * Escapes characters for safe HTML output / script injection prevention
  */
 function escapeHtml(str) {
-  if (typeof str !== 'string') return str;
-  return str
+  if (str === null || str === undefined) return '';
+  return String(str)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#27;');
+}
+
+/**
+ * Neutralizes CSV formula injection (CWE-1236) and escapes double quotes.
+ */
+function sanitizeCsvCell(value) {
+  if (value === null || value === undefined) return '';
+  let str = String(value);
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  return str.replace(/"/g, '""');
 }
 
 /**
@@ -294,6 +306,7 @@ function validate(schema) {
 module.exports = {
   stripControlChars,
   escapeHtml,
+  sanitizeCsvCell,
   sanitizeText,
   isString,
   isInteger,

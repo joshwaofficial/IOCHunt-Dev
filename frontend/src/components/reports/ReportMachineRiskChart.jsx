@@ -1,5 +1,6 @@
 import React, { useRef, useMemo, useEffect } from 'react';
 import ReactECharts from 'echarts-for-react';
+import { escapeHtml } from '../../utils/escapeHtml';
 
 export default function ReportMachineRiskChart({ machines = [], filters = {}, theme = 'dark' }) {
   const chartRef = useRef(null);
@@ -133,7 +134,7 @@ export default function ReportMachineRiskChart({ machines = [], filters = {}, th
               <div style="display:flex; justify-content:space-between; gap:16px; font-size:11px; margin-top:2px;">
                 <span style="display:flex; align-items:center; gap:5px; color:${mutedTextColor};">
                   <span style="width:7px; height:7px; border-radius:50%; background:${p.color};"></span>
-                  ${p.seriesName}
+                  ${escapeHtml(p.seriesName)}
                 </span>
                 <span style="font-weight:700; font-family:monospace; color:${textColor};">${val.toLocaleString()}</span>
               </div>
@@ -143,8 +144,8 @@ export default function ReportMachineRiskChart({ machines = [], filters = {}, th
           return `
             <div style="font-family:inherit; min-width:160px;">
               <div style="border-bottom:1px solid ${gridLineColor}; padding-bottom:4px; margin-bottom:6px; display:flex; justify-content:space-between; align-items:center;">
-                <b style="color:${textColor}; font-size:12px;">${machName}</b>
-                ${machObj?.ip ? `<span style="font-size:10px; color:${mutedTextColor}; font-family:monospace;">${machObj.ip}</span>` : ''}
+                <b style="color:${textColor}; font-size:12px;">${escapeHtml(machName)}</b>
+                ${machObj?.ip ? `<span style="font-size:10px; color:${mutedTextColor}; font-family:monospace;">${escapeHtml(machObj.ip)}</span>` : ''}
               </div>
               ${lines}
               ${machObj ? `
