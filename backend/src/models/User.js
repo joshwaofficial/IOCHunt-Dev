@@ -5,6 +5,10 @@
 const db = require('../config/db');
 const crypto = require('crypto');
 
+function hashSessionToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 class User {
   static async findByUsername(username, queryFn) {
     if (!username) return null;
@@ -27,6 +31,7 @@ class User {
 
   static async createSession(userId, username, role, tenantId = 'default', ipAddress = '', userAgent = '', forcePasswordChange = 0, sessionDurationHours = 8, idleTimeoutMins = 0) {
     const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashSessionToken(token);
     const now = Math.floor(Date.now() / 1000);
     const durationHours = Math.max(1, Number(sessionDurationHours) || 8);
     const expiresAt = now + (durationHours * 3600);
@@ -35,13 +40,14 @@ class User {
     await db.query(
       `INSERT INTO sessions (token, user_id, username, role, tenant_id, ip_address, user_agent, force_password_change, expires_at, last_activity_at, idle_timeout_mins)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
-      [token, userId, username, role, tenantId, ipAddress, userAgent, forcePasswordChange ? 1 : 0, expiresAt, now, idleMins]
+      [tokenHash, userId, username, role, tenantId, ipAddress, userAgent, forcePasswordChange ? 1 : 0, expiresAt, now, idleMins]
     );
     return token;
   }
 
   static async deleteSession(token) {
-    await db.query('DELETE FROM sessions WHERE token = $1', [token]);
+    if (!token) return;
+    await db.query('DELETE FROM sessions WHERE token = $1 OR token = $2', [hashSessionToken(token), token]);
   }
 
   static async deleteSessionsByUserId(userId, tenantId = null) {

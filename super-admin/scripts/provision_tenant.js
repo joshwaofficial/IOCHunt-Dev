@@ -55,19 +55,17 @@ function hashPassword(password) {
   return { salt, hash };
 }
 
-// ── Helper: Encrypt a password with AES-256-CBC ─────────────────
+// ── Helper: Encrypt a password with authenticated AES-256-GCM (fail-closed) ──
 function encryptPassword(plainText) {
   const keyHex = process.env.ENCRYPTION_KEY;
-  if (!keyHex) {
-    console.warn('[Provision] WARNING: No ENCRYPTION_KEY set. Storing DB password as plain text.');
-    return plainText;
+  if (!keyHex || !/^[a-f0-9]{64}$/i.test(keyHex.trim())) {
+    throw new Error('Valid 64-char hex ENCRYPTION_KEY is required to encrypt tenant secrets.');
   }
-  const key = Buffer.from(keyHex, 'hex');
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
-  let encrypted = cipher.update(plainText, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
-  return iv.toString('hex') + ':' + encrypted;
+  const key = Buffer.from(keyHex.trim(), 'hex');
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const encrypted = Buffer.concat([cipher.update(plainText, 'utf8'), cipher.final()]);
+  return ['v1', iv.toString('hex'), cipher.getAuthTag().toString('hex'), encrypted.toString('hex')].join(':');
 }
 
 /**
@@ -255,11 +253,12 @@ async function provisionTenant({
     await cpPool.end();
   }
 
+  const maskedKey = apiKey ? `${apiKey.slice(0, 6)}...${apiKey.slice(-4)}` : 'none';
   console.log(`[Provision] ✅ Tenant ${safeId} fully provisioned:`);
   console.log(`  Database:   ${dbName}`);
   console.log(`  DB User:    ${dbUser}`);
   console.log(`  Syslog:     UDP :${syslog_port}`);
-  console.log(`  API Key:    ${apiKey}`);
+  console.log(`  API Key:    ${maskedKey}`);
 
   return {
     db_name: dbName,

@@ -49,49 +49,23 @@ function init(cpPool) {
 }
 
 /**
- * Decrypt an AES-256-CBC encrypted password using the ENCRYPTION_KEY env var.
+ * Decrypt an encrypted tenant DB password (supports AES-256-GCM v1: and legacy AES-256-CBC).
+ * Fails closed if ENCRYPTION_KEY is missing or ciphertext is invalid.
  */
 function decryptPassword(encryptedText) {
   if (!encryptedText) return encryptedText;
-  const keyHex = process.env.ENCRYPTION_KEY;
-  if (!keyHex || !encryptedText.includes(':')) {
-    return encryptedText;
-  }
-
-  try {
-    const key = Buffer.from(keyHex, 'hex');
-    const parts = encryptedText.split(':');
-    const iv = Buffer.from(parts.shift(), 'hex');
-    const encrypted = parts.join(':');
-
-    const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
-    let decrypted = decipher.update(encrypted, 'hex', 'utf8');
-    decrypted += decipher.final('utf8');
-    return decrypted;
-  } catch (e) {
-    console.error('[TenantDB] Failed to decrypt tenant DB password:', e.message);
-    return encryptedText;
-  }
+  const { decryptText } = require('../utils/cryptoHelper');
+  return decryptText(encryptedText);
 }
 
 /**
- * Encrypt a plain text password using AES-256-CBC.
+ * Encrypt a plain text password using authenticated AES-256-GCM.
+ * Fails closed if ENCRYPTION_KEY is missing or invalid.
  */
 function encryptPassword(plainText) {
   if (!plainText) return plainText;
-  const keyHex = process.env.ENCRYPTION_KEY;
-  if (!keyHex) {
-    console.warn('[TenantDB] No ENCRYPTION_KEY set! Storing password in plain text.');
-    return plainText;
-  }
-
-  const key = Buffer.from(keyHex, 'hex');
-  const iv = crypto.randomBytes(16);
-  const cipher = crypto.createCipheriv('aes-256-cbc', key, iv);
-
-  let encrypted = cipher.update(plainText, 'utf8', 'hex');
-  encrypted += cipher.final('hex');
-  return iv.toString('hex') + ':' + encrypted;
+  const { encryptText } = require('../utils/cryptoHelper');
+  return encryptText(plainText);
 }
 
 /**
@@ -355,9 +329,11 @@ async function provisionTenantDb(opts) {
   const apiKey = crypto.randomBytes(16).toString('base64url');
   const apiKeyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
 
-  // Use a provisioning connection (has CREATEDB / CREATEROLE but is NOT superuser)
-  const provisioningUrl = process.env.PROVISIONING_DB_URL
-    || `postgres://iochunt_provisioner:provision_change_me@${process.env.DB_HOST || 'db'}:5432/postgres`;
+  // Use a provisioning connection (has CREATEDB / CREATEROLE)
+  const provisioningUrl = process.env.PROVISIONING_DB_URL || process.env.DATABASE_URL;
+  if (!provisioningUrl) {
+    throw new Error('PROVISIONING_DB_URL or DATABASE_URL environment variable is required.');
+  }
 
   const adminPool = new Pool({ connectionString: provisioningUrl, max: 2 });
   const adminClient = await adminPool.connect();

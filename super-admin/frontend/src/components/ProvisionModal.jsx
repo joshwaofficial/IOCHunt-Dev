@@ -14,9 +14,11 @@ export default function ProvisionModal({ isOpen, onClose, onSuccess }) {
 
   const generatePassword = () => {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!@#$%^&*';
+    const bytes = new Uint32Array(14);
+    window.crypto.getRandomValues(bytes);
     let pass = '';
-    for (let i = 0; i < 14; i++) {
-      pass += chars.charAt(Math.floor(Math.random() * chars.length));
+    for (let i = 0; i < bytes.length; i++) {
+      pass += chars.charAt(bytes[i] % chars.length);
     }
     setAdminPassword(pass);
   };

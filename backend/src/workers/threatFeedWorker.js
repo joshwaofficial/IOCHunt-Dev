@@ -6,7 +6,6 @@
 // ════════════════════════════════════════════════════════════════
 
 const https = require('https');
-const http = require('http');
 const zlib = require('zlib');
 const readline = require('readline');
 const db = require('../config/db');
@@ -46,6 +45,9 @@ function parseCsvLine(line) {
 function fetchJson(url, postData = null, headers = {}) {
   return new Promise((resolve, reject) => {
     const urlObj = new URL(url);
+    if (urlObj.protocol !== 'https:') {
+      return reject(new Error(`Refusing insecure non-HTTPS URL: ${url}`));
+    }
     const options = {
       hostname: urlObj.hostname,
       port: urlObj.port || 443,
@@ -65,6 +67,9 @@ function fetchJson(url, postData = null, headers = {}) {
       if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
         const nextUrl = new URL(res.headers.location, url).href;
         res.resume();
+        if (!nextUrl.startsWith('https://')) {
+          return reject(new Error(`Refusing insecure HTTPS-to-HTTP redirect: ${nextUrl}`));
+        }
         return fetchJson(nextUrl, postData, headers).then(resolve).catch(reject);
       }
 
@@ -123,10 +128,14 @@ function streamCsvLines(url, onLine, headers = {}, maxRedirects = 5) {
         return reject(new Error(`Invalid URL: ${currentUrl}`));
       }
 
-      const client = parsedUrl.protocol === 'http:' ? http : https;
+      if (parsedUrl.protocol !== 'https:') {
+        return reject(new Error(`Refusing insecure non-HTTPS feed URL: ${currentUrl}`));
+      }
+
+      const client = https;
       const options = {
         hostname: parsedUrl.hostname,
-        port: parsedUrl.port || (parsedUrl.protocol === 'http:' ? 80 : 443),
+        port: parsedUrl.port || 443,
         path: parsedUrl.pathname + parsedUrl.search,
         headers: {
           'User-Agent': 'IOCHunt-ThreatEngine/2.0',

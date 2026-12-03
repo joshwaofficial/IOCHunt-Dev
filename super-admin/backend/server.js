@@ -289,15 +289,20 @@ async function initSuperAdminDB() {
   }
 }
 
+function hashSessionToken(token) {
+  return crypto.createHash('sha256').update(String(token)).digest('hex');
+}
+
 // Authentication Middleware
 async function superAuthMiddleware(req, res, next) {
   const token = req.cookies?.super_session || req.headers['authorization']?.replace('Bearer ', '');
   if (!token) return res.status(401).json({ error: 'Super Admin authentication required' });
 
   const now = Math.floor(Date.now() / 1000);
+  const tokenHash = hashSessionToken(token);
   const sessionRes = await pool.query(
-    'SELECT s.*, a.username, a.force_password_change FROM super_sessions s JOIN super_admins a ON s.admin_id = a.id WHERE s.token = $1 AND s.expires_at > $2',
-    [token, now]
+    'SELECT s.*, a.username, a.force_password_change FROM super_sessions s JOIN super_admins a ON s.admin_id = a.id WHERE (s.token = $1 OR s.token = $2) AND s.expires_at > $3',
+    [tokenHash, token, now]
   );
 
   if (sessionRes.rows.length === 0) {
@@ -324,7 +329,7 @@ async function superAuthMiddleware(req, res, next) {
 
   const lastAct = Number(req.superAdmin.last_activity_at) || 0;
   if (lastAct > 0 && (now - lastAct) > (idleTimeoutMins * 60)) {
-    await pool.query('DELETE FROM super_sessions WHERE token = $1', [token]).catch(() => {});
+    await pool.query('DELETE FROM super_sessions WHERE token = $1', [req.superAdmin.token]).catch(() => {});
     res.clearCookie('super_session', { path: '/', httpOnly: true, secure: true, sameSite: 'strict' });
     return res.status(401).json({ error: 'Session expired due to inactivity' });
   }
@@ -334,7 +339,7 @@ async function superAuthMiddleware(req, res, next) {
   if (!passivePaths.includes(req.path)) {
     if (now - lastAct > 60) {
       const newExpiry = now + (idleTimeoutMins * 60);
-      pool.query('UPDATE super_sessions SET last_activity_at = $1, expires_at = GREATEST(expires_at, $2) WHERE token = $3', [now, newExpiry, token]).catch(() => {});
+      pool.query('UPDATE super_sessions SET last_activity_at = $1, expires_at = GREATEST(expires_at, $2) WHERE token = $3', [now, newExpiry, req.superAdmin.token]).catch(() => {});
     }
   }
 
@@ -350,25 +355,33 @@ async function superAuthMiddleware(req, res, next) {
   next();
 }
 
-// Helper: Decrypt data using AES-256-CBC
+// Helper: Decrypt data using AES-256-GCM (v1:) or legacy AES-256-CBC (iv:ct)
 function decryptData(encryptedString) {
   if (!encryptedString || typeof encryptedString !== 'string') return null;
-  const parts = encryptedString.split(':');
-  if (parts.length !== 2) return encryptedString;
-
   const keyHex = process.env.ENCRYPTION_KEY;
-  if (!keyHex) return encryptedString;
+  if (!keyHex || !/^[a-f0-9]{64}$/i.test(keyHex.trim())) return null;
+  const key = Buffer.from(keyHex.trim(), 'hex');
 
   try {
+    if (encryptedString.startsWith('v1:')) {
+      const parts = encryptedString.split(':');
+      if (parts.length !== 4) return null;
+      const [, ivHex, tagHex, ctHex] = parts;
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, Buffer.from(ivHex, 'hex'));
+      decipher.setAuthTag(Buffer.from(tagHex, 'hex'));
+      return Buffer.concat([decipher.update(Buffer.from(ctHex, 'hex')), decipher.final()]).toString('utf8');
+    }
+
+    const parts = encryptedString.split(':');
+    if (parts.length !== 2) return null;
     const iv = Buffer.from(parts[0], 'hex');
     const encryptedText = Buffer.from(parts[1], 'hex');
-    const key = Buffer.from(keyHex, 'hex');
     const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
     let decrypted = decipher.update(encryptedText, undefined, 'utf8');
     decrypted += decipher.final('utf8');
     return decrypted;
   } catch (err) {
-    console.error('[Decrypt] Error decrypting API key:', err.message);
+    console.error('[Decrypt] Error decrypting secret:', err.message);
     return null;
   }
 }
@@ -622,6 +635,7 @@ app.post('/api/super/login', superLoginLimiter, async (req, res) => {
     } catch (_) {}
 
     const token = crypto.randomBytes(32).toString('hex');
+    const tokenHash = hashSessionToken(token);
     const expiresAt = now + (sessionTimeoutMins * 60);
 
     // Terminate previous sessions for this super admin upon new login (token rotation)
@@ -629,7 +643,7 @@ app.post('/api/super/login', superLoginLimiter, async (req, res) => {
 
     await pool.query(
       'INSERT INTO super_sessions (token, admin_id, ip_address, user_agent, expires_at, last_activity_at) VALUES ($1, $2, $3, $4, $5, $6)',
-      [token, admin.id, clientIp, userAgent, expiresAt, now]
+      [tokenHash, admin.id, clientIp, userAgent, expiresAt, now]
     );
 
     await pool.query(
@@ -709,7 +723,9 @@ app.post('/api/super/change-password', superAuthMiddleware, superPasswordLimiter
         return res.status(400).json({ error: 'Current password is required' });
       }
       const computedHash = crypto.pbkdf2Sync(current_password, admin.salt, 100000, 64, 'sha512').toString('hex');
-      if (computedHash !== admin.password_hash) {
+      const hashesMatch = computedHash.length === admin.password_hash.length &&
+        crypto.timingSafeEqual(Buffer.from(computedHash, 'hex'), Buffer.from(admin.password_hash, 'hex'));
+      if (!hashesMatch) {
         await pool.query(
           `INSERT INTO audit_log (username, action, resource, detail, ip_address, result)
            VALUES ($1, $2, $3, $4, $5, $6)`,
@@ -753,9 +769,9 @@ app.get('/api/super/companies', superAuthMiddleware, async (req, res) => {
 
     const parsedUrl = new URL(process.env.SUPER_ADMIN_DATABASE_URL || process.env.DATABASE_URL);
 
-    // Decrypt API key and query enrolled agent count per active tenant
+    // Query enrolled agent count per active tenant (never expose plaintext API keys in list response)
     const mappedCompanies = await Promise.all(companiesRes.rows.map(async (company) => {
-      const apiKey = decryptData(company.api_key_encrypted);
+      const hasApiKey = Boolean(company.api_key_encrypted);
       delete company.api_key_encrypted;
 
       let agentCount = 0;
@@ -780,7 +796,7 @@ app.get('/api/super/companies', superAuthMiddleware, async (req, res) => {
 
       return {
         ...company,
-        api_key: apiKey,
+        has_api_key: hasApiKey,
         agent_count: agentCount,
         admin_username: adminUsername
       };

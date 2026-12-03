@@ -77,13 +77,14 @@ async function getSession(token) {
   if (!token) return null;
   const now = Math.floor(Date.now() / 1000);
   try {
+    const tokenHash = hash(token);
     const res = await db.query(`
       SELECT s.token, s.user_id, s.username, s.expires_at, s.role, s.tenant_id,
              s.force_password_change, s.aggregator_name, s.display_name,
              s.last_activity_at, s.idle_timeout_mins, s.user_agent, s.ip_address
       FROM sessions s
-      WHERE s.token = $1 AND s.expires_at > $2
-    `, [token, now]);
+      WHERE (s.token = $1 OR s.token = $2) AND s.expires_at > $3
+    `, [tokenHash, token, now]);
     return res.rows[0] || null;
   } catch (err) {
     console.error('[AUTH] getSession error:', err.message);
@@ -125,7 +126,7 @@ async function requireSession(req, res, next) {
     const lastActivity = Number(session.last_activity_at) || 0;
     const idleSeconds = now - lastActivity;
     if (idleSeconds > idleTimeoutMins * 60) {
-      await db.query('DELETE FROM sessions WHERE token = $1', [token]);
+      await db.query('DELETE FROM sessions WHERE token = $1', [session.token]);
       const clientIp = req.ip || req.socket?.remoteAddress || 'unknown';
       logSecurityEvent({
         event: 'SESSION_IDLE_TIMEOUT',
@@ -150,7 +151,7 @@ async function requireSession(req, res, next) {
   if (!passivePaths.includes(req.path)) {
     const lastAct = Number(session.last_activity_at) || 0;
     if (now - lastAct > 60) {
-      db.query('UPDATE sessions SET last_activity_at = $1 WHERE token = $2', [now, token]).catch(() => {});
+      db.query('UPDATE sessions SET last_activity_at = $1 WHERE token = $2', [now, session.token]).catch(() => {});
     }
   }
 
