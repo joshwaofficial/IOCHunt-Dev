@@ -19,7 +19,7 @@ services:
     container_name: iochunt-saas-db
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iochunt_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:-iochunt_control}
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -67,18 +67,17 @@ services:
       PORT: 4001
       INSTANCE_MODE: central_server
       # Control Plane DB Configuration
-      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-iochunt_password}@db:5432/${POSTGRES_DB:-iochunt_control}
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-iochunt_control}
       # Redis Configuration
       REDIS_HOST: redis
       REDIS_PORT: 6379
       # App Config
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       FRONTEND_URL: ${FRONTEND_URL:-}
       DISPLAY_TZ: ${DISPLAY_TZ:-Asia/Kolkata}
       TZ: ${TZ:-Asia/Kolkata}
       APP_VERSION: ${APP_VERSION:-2.0.0}
     ports:
-      - "${APP_PORT:-4001}:4001"
       # Expose a block of ports for multi-tenant syslog (e.g., 5500-5600)
       - "5500-5600:5500-5600/udp"
     volumes:
@@ -107,10 +106,10 @@ services:
     environment:
       NODE_ENV: production
       SUPER_ADMIN_PORT: 4002
-      SUPER_ADMIN_DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-iochunt_password}@db:5432/${POSTGRES_DB:-iochunt_control}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855}
+      SUPER_ADMIN_DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@db:5432/${POSTGRES_DB:-iochunt_control}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iochunt_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
     ports:
       - "${SUPER_ADMIN_PORT:-8083}:4002"
     volumes:

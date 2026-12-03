@@ -17,7 +17,7 @@ services:
     container_name: iochunt-db-aggregator
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-iochunt_password}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
       POSTGRES_DB: ${POSTGRES_DB:-iochunt_db}
     volumes:
       - pgdata-aggregator:/var/lib/postgresql/data
@@ -50,8 +50,8 @@ services:
       INSTANCE_MODE: aggregator
       IS_CENTRAL_SERVER: "false"
       TENANT_ID: aggregator
-      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-iochunt_password}@iochunt-db-aggregator:5432/${POSTGRES_DB:-iochunt_db}
-      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855}
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@iochunt-db-aggregator:5432/${POSTGRES_DB:-iochunt_db}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       REDIS_URL: redis://iochunt-redis-aggregator:6379
       DISPLAY_TZ: Asia/Kolkata
       APP_VERSION: 2.0.0
