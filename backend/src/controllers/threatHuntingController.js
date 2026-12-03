@@ -12,6 +12,42 @@ const { encryptText, decryptText } = require('../utils/cryptoHelper');
 const { syncAllFeeds } = require('../workers/threatFeedWorker');
 const { parseSafeInt } = require('../utils/inputValidator');
 
+/**
+ * Ensures the per-tenant settings table and threat_intel_config column exist.
+ */
+async function ensureTenantSettingsSchema(qTenant) {
+  await qTenant(`
+    CREATE TABLE IF NOT EXISTS settings (
+      id SERIAL PRIMARY KEY,
+      local_retention_days INTEGER DEFAULT 30,
+      retention_events_days INTEGER DEFAULT 30,
+      retention_fw_days INTEGER DEFAULT 30,
+      threat_intel_config TEXT DEFAULT '{}',
+      last_cleanup_at TIMESTAMP,
+      last_cleanup_count INTEGER DEFAULT 0,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    );
+  `).catch(() => {});
+  await qTenant(`ALTER TABLE settings ADD COLUMN IF NOT EXISTS threat_intel_config TEXT DEFAULT '{}';`).catch(() => {});
+}
+
+/**
+ * Ensures the per-tenant threat_intel_whitelist table exists.
+ */
+async function ensureTenantWhitelistSchema(qTenant) {
+  await qTenant(`
+    CREATE TABLE IF NOT EXISTS threat_intel_whitelist (
+      id BIGSERIAL PRIMARY KEY,
+      ioc_type VARCHAR(20) NOT NULL,
+      ioc_value VARCHAR(255) NOT NULL,
+      reason TEXT DEFAULT '',
+      added_by VARCHAR(100) DEFAULT 'admin',
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      CONSTRAINT unique_whitelist_type_value UNIQUE (ioc_type, ioc_value)
+    );
+  `).catch(() => {});
+}
+
 // Helper to query Abuse.ch ThreatFox API to verify key validity
 function verifyThreatFoxKey(apiKey) {
   return new Promise((resolve) => {
@@ -69,8 +105,9 @@ exports.getStatus = async (req, res) => {
     const qControl = req.queryControlPlane || db.query.bind(db);
     const qTenant = req.queryTenant || db.query.bind(db);
 
-    // 1. Check settings table for ThreatFox key & config
-    const settingsRes = await qControl('SELECT threat_intel_config FROM settings LIMIT 1');
+    // 1. Check per-tenant settings table for ThreatFox key & config
+    await ensureTenantSettingsSchema(qTenant);
+    const settingsRes = await qTenant('SELECT threat_intel_config FROM settings LIMIT 1').catch(() => ({ rows: [] }));
     let config = {};
     if (settingsRes.rows.length > 0 && settingsRes.rows[0].threat_intel_config) {
       try {
@@ -189,9 +226,10 @@ exports.getStatus = async (req, res) => {
 exports.saveConfig = async (req, res) => {
   try {
     const { apiKey, feeds } = req.body;
-    const qControl = req.queryControlPlane || db.query.bind(db);
+    const qTenant = req.queryTenant || db.query.bind(db);
 
-    const settingsRes = await qControl('SELECT threat_intel_config FROM settings LIMIT 1');
+    await ensureTenantSettingsSchema(qTenant);
+    const settingsRes = await qTenant('SELECT id, threat_intel_config FROM settings LIMIT 1').catch(() => ({ rows: [] }));
     let currentConfig = {};
     if (settingsRes.rows.length > 0 && settingsRes.rows[0].threat_intel_config) {
       try {
@@ -227,9 +265,9 @@ exports.saveConfig = async (req, res) => {
     };
 
     if (settingsRes.rows.length > 0) {
-      await qControl('UPDATE settings SET threat_intel_config = $1', [JSON.stringify(updatedConfig)]);
+      await qTenant('UPDATE settings SET threat_intel_config = $1 WHERE id = $2', [JSON.stringify(updatedConfig), settingsRes.rows[0].id]);
     } else {
-      await qControl('INSERT INTO settings (threat_intel_config) VALUES ($1)', [JSON.stringify(updatedConfig)]);
+      await qTenant('INSERT INTO settings (id, threat_intel_config) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET threat_intel_config = EXCLUDED.threat_intel_config', [JSON.stringify(updatedConfig)]);
     }
 
     // Trigger immediate background sync
@@ -304,9 +342,9 @@ exports.getMatches = async (req, res) => {
     let fwIdx = 1;
     let evIdx = 1;
 
-    // Safely load whitelist entries in memory without breaking queries if table is empty or does not exist
+    // Safely load per-tenant whitelist entries in memory without breaking queries if table is empty or does not exist
     try {
-      const wlRes = await qControl('SELECT ioc_type, ioc_value FROM threat_intel_whitelist');
+      const wlRes = await qTenant('SELECT ioc_type, ioc_value FROM threat_intel_whitelist');
       const whitelistedIps = [];
       const whitelistedDomains = [];
       for (const row of (wlRes.rows || [])) {
@@ -695,10 +733,10 @@ async function performRetrohunt({ qControl, qTenant, timeRange = '7d', limit = 1
   if (timeRange === '30d') intervalClause = "INTERVAL '30 days'";
   if (timeRange === 'all') intervalClause = "INTERVAL '90 days'";
 
-  // Safely collect whitelisted IOCs in memory
+  // Safely collect per-tenant whitelisted IOCs in memory
   const whitelistedSet = new Set();
   try {
-    const wlRes = await qControl('SELECT ioc_type, ioc_value FROM threat_intel_whitelist');
+    const wlRes = await qTenant('SELECT ioc_type, ioc_value FROM threat_intel_whitelist');
     for (const row of (wlRes.rows || [])) {
       whitelistedSet.add(`${row.ioc_type}:${(row.ioc_value || '').toLowerCase().trim()}`);
     }
@@ -929,6 +967,32 @@ async function performRetrohunt({ qControl, qTenant, timeRange = '7d', limit = 1
 exports.executeAutoRetrohunt = async (timeRange = '7d') => {
   try {
     const qControl = db.query.bind(db);
+    let tenants = [];
+    try {
+      const tRes = await db.query("SELECT tenant_id FROM tenants WHERE status = 'active'");
+      tenants = tRes.rows || [];
+    } catch (_) {
+      // Standalone/aggregator mode without tenants table
+    }
+
+    if (tenants.length > 0) {
+      const tenantDbManager = require('../config/tenantDbManager');
+      const results = [];
+      for (const t of tenants) {
+        try {
+          const tPool = await tenantDbManager.getTenantPool(t.tenant_id);
+          const qTenant = tPool.query.bind(tPool);
+          const res = await performRetrohunt({ qControl, qTenant, timeRange, limit: 100000 });
+          results.push({ tenant_id: t.tenant_id, ...res });
+          console.log(`[ThreatIntel] Auto-Retrohunt [${t.tenant_id}]: scanned ${res.scanned_iocs} indicators, ${res.new_hits_found} new hits (${res.total_persisted} total persisted).`);
+        } catch (tErr) {
+          console.warn(`[ThreatIntel] Auto-Retrohunt skipped tenant ${t.tenant_id}:`, tErr.message);
+        }
+      }
+      return results;
+    }
+
+    // Fallback for single-DB / aggregator mode
     const qTenant = db.query.bind(db);
     const result = await performRetrohunt({ qControl, qTenant, timeRange, limit: 100000 });
     console.log(`[ThreatIntel] Auto-Retrohunt complete: scanned ${result.scanned_iocs} indicators, identified ${result.new_hits_found} new historical hits (${result.total_persisted} total persisted).`);
@@ -972,8 +1036,9 @@ exports.runRetrohunt = async (req, res) => {
  */
 exports.getSchedule = async (req, res) => {
   try {
-    const qControl = req.queryControlPlane || db.query.bind(db);
-    const settingsRes = await qControl('SELECT threat_intel_config FROM settings LIMIT 1');
+    const qTenant = req.queryTenant || db.query.bind(db);
+    await ensureTenantSettingsSchema(qTenant);
+    const settingsRes = await qTenant('SELECT threat_intel_config FROM settings LIMIT 1').catch(() => ({ rows: [] }));
     let config = {};
     if (settingsRes.rows.length > 0 && settingsRes.rows[0].threat_intel_config) {
       try {
@@ -1002,7 +1067,8 @@ exports.getSchedule = async (req, res) => {
  */
 exports.saveSchedule = async (req, res) => {
   try {
-    const qControl = req.queryControlPlane || db.query.bind(db);
+    const qTenant = req.queryTenant || db.query.bind(db);
+    await ensureTenantSettingsSchema(qTenant);
     const {
       enabled = true,
       frequency = 'daily',
@@ -1021,7 +1087,7 @@ exports.saveSchedule = async (req, res) => {
 
     const cleanTime = /^([01]?[0-9]|2[0-3]):[0-5][0-9]$/.test(runTime) ? runTime : '08:00';
 
-    const settingsRes = await qControl('SELECT threat_intel_config FROM settings LIMIT 1');
+    const settingsRes = await qTenant('SELECT id, threat_intel_config FROM settings LIMIT 1').catch(() => ({ rows: [] }));
     let currentConfig = {};
     if (settingsRes.rows.length > 0 && settingsRes.rows[0].threat_intel_config) {
       try {
@@ -1044,9 +1110,9 @@ exports.saveSchedule = async (req, res) => {
     };
 
     if (settingsRes.rows.length > 0) {
-      await qControl('UPDATE settings SET threat_intel_config = $1', [JSON.stringify(updatedConfig)]);
+      await qTenant('UPDATE settings SET threat_intel_config = $1 WHERE id = $2', [JSON.stringify(updatedConfig), settingsRes.rows[0].id]);
     } else {
-      await qControl('INSERT INTO settings (threat_intel_config) VALUES ($1)', [JSON.stringify(updatedConfig)]);
+      await qTenant('INSERT INTO settings (id, threat_intel_config) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET threat_intel_config = EXCLUDED.threat_intel_config', [JSON.stringify(updatedConfig)]);
     }
 
     // Notify threatFeedWorker to reload schedule in memory immediately
@@ -1309,19 +1375,9 @@ exports.getBlastRadius = async (req, res) => {
  */
 exports.getWhitelist = async (req, res) => {
   try {
-    const qControl = req.queryControlPlane || db.query.bind(db);
-    await qControl(`
-      CREATE TABLE IF NOT EXISTS threat_intel_whitelist (
-        id BIGSERIAL PRIMARY KEY,
-        ioc_type VARCHAR(20) NOT NULL,
-        ioc_value VARCHAR(255) NOT NULL,
-        reason TEXT DEFAULT '',
-        added_by VARCHAR(100) DEFAULT 'admin',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT unique_whitelist_type_value UNIQUE (ioc_type, ioc_value)
-      );
-    `).catch(() => {});
-    const result = await qControl(`
+    const qTenant = req.queryTenant || db.query.bind(db);
+    await ensureTenantWhitelistSchema(qTenant);
+    const result = await qTenant(`
       SELECT id, ioc_type, ioc_value, reason, added_by, created_at
       FROM threat_intel_whitelist
       ORDER BY id DESC
@@ -1335,11 +1391,11 @@ exports.getWhitelist = async (req, res) => {
 
 /**
  * POST /api/threat-hunting/whitelist
- * Adds an indicator to the whitelist to suppress false positive alerts.
+ * Adds an indicator to the tenant's whitelist to suppress false positive alerts.
  */
 exports.addToWhitelist = async (req, res) => {
   try {
-    const qControl = req.queryControlPlane || db.query.bind(db);
+    const qTenant = req.queryTenant || db.query.bind(db);
     const { ioc_type, ioc_value, reason = 'False positive / benign infrastructure' } = req.body;
 
     const cleanType = (ioc_type || 'ip').toLowerCase().trim();
@@ -1349,21 +1405,11 @@ exports.addToWhitelist = async (req, res) => {
       return res.status(400).json({ error: 'Indicator value is required' });
     }
 
-    await qControl(`
-      CREATE TABLE IF NOT EXISTS threat_intel_whitelist (
-        id BIGSERIAL PRIMARY KEY,
-        ioc_type VARCHAR(20) NOT NULL,
-        ioc_value VARCHAR(255) NOT NULL,
-        reason TEXT DEFAULT '',
-        added_by VARCHAR(100) DEFAULT 'admin',
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        CONSTRAINT unique_whitelist_type_value UNIQUE (ioc_type, ioc_value)
-      );
-    `).catch(() => {});
+    await ensureTenantWhitelistSchema(qTenant);
 
-    const addedBy = req.user?.username || req.user?.email || 'admin';
+    const addedBy = req.session?.username || req.user?.username || req.user?.email || 'admin';
 
-    await qControl(`
+    await qTenant(`
       INSERT INTO threat_intel_whitelist (ioc_type, ioc_value, reason, added_by)
       VALUES ($1, $2, $3, $4)
       ON CONFLICT (ioc_type, ioc_value) DO UPDATE SET
@@ -1371,19 +1417,6 @@ exports.addToWhitelist = async (req, res) => {
         added_by = EXCLUDED.added_by,
         created_at = NOW()
     `, [cleanType, cleanVal, reason.trim(), addedBy]);
-
-    // Remove from in-memory Redis cache so real-time alerts cease immediately
-    try {
-      const { getRedisClient } = require('../config/redisClient');
-      const redis = getRedisClient();
-      if (redis) {
-        if (cleanType === 'ip') await redis.srem('threat:ips', cleanVal);
-        if (cleanType === 'domain') await redis.srem('threat:domains', cleanVal);
-        if (cleanType === 'sha256') await redis.srem('threat:hashes', cleanVal);
-      }
-    } catch (rErr) {
-      console.warn('[ThreatHunting] Redis whitelist srem notice:', rErr.message);
-    }
 
     res.json({ ok: true, message: `Indicator ${cleanVal} added to suppression whitelist.` });
   } catch (err) {
@@ -1394,35 +1427,22 @@ exports.addToWhitelist = async (req, res) => {
 
 /**
  * DELETE /api/threat-hunting/whitelist/:id
- * Removes an indicator from the whitelist, restoring real-time detection.
+ * Removes an indicator from the tenant's whitelist, restoring real-time detection.
  */
 exports.removeFromWhitelist = async (req, res) => {
   try {
-    const qControl = req.queryControlPlane || db.query.bind(db);
+    const qTenant = req.queryTenant || db.query.bind(db);
     const { id } = req.params;
 
-    const selRes = await qControl('SELECT ioc_type, ioc_value FROM threat_intel_whitelist WHERE id = $1', [id]);
+    await ensureTenantWhitelistSchema(qTenant);
+    const selRes = await qTenant('SELECT ioc_type, ioc_value FROM threat_intel_whitelist WHERE id = $1', [id]);
     if (selRes.rows.length === 0) {
       return res.status(404).json({ error: 'Whitelist entry not found' });
     }
 
-    const { ioc_type, ioc_value } = selRes.rows[0];
+    const { ioc_value } = selRes.rows[0];
 
-    await qControl('DELETE FROM threat_intel_whitelist WHERE id = $1', [id]);
-
-    // If this item was originally in threat_intel_iocs, restore it to Redis
-    try {
-      const chkRes = await qControl('SELECT id FROM threat_intel_iocs WHERE ioc_type = $1 AND ioc_value = $2 AND status = $3', [ioc_type, ioc_value, 'online']);
-      if (chkRes.rows.length > 0) {
-        const { getRedisClient } = require('../config/redisClient');
-        const redis = getRedisClient();
-        if (redis) {
-          if (ioc_type === 'ip') await redis.sadd('threat:ips', ioc_value);
-          if (ioc_type === 'domain') await redis.sadd('threat:domains', ioc_value);
-          if (ioc_type === 'sha256') await redis.sadd('threat:hashes', ioc_value);
-        }
-      }
-    } catch (_) {}
+    await qTenant('DELETE FROM threat_intel_whitelist WHERE id = $1', [id]);
 
     res.json({ ok: true, message: `Indicator ${ioc_value} restored to active detection.` });
   } catch (err) {

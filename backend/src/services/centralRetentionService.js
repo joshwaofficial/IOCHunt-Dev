@@ -18,38 +18,55 @@ async function runCentralRetentionPurge() {
       'SELECT local_retention_days, retention_events_days, retention_fw_days FROM settings LIMIT 1'
     ).catch(() => ({ rows: [] }));
 
-    if (settingsRes.rows.length === 0) return;
-
-    const baseDays = parseInt(settingsRes.rows[0].local_retention_days || 30, 10);
-    const evDays = parseInt(settingsRes.rows[0].retention_events_days || baseDays, 10);
-    const fwDays = parseInt(settingsRes.rows[0].retention_fw_days || baseDays, 10);
-
-    if (evDays <= 0 && fwDays <= 0) return;
+    const baseDays = parseInt(settingsRes.rows[0]?.local_retention_days || 30, 10);
+    const evDays = parseInt(settingsRes.rows[0]?.retention_events_days || baseDays, 10);
+    const fwDays = parseInt(settingsRes.rows[0]?.retention_fw_days || baseDays, 10);
 
     console.log(`[CentralRetention] Running scheduled daily purge (Events: ${evDays}d, Firewall: ${fwDays}d)...`);
 
     let totalDeletedEvents = 0;
     let totalDeletedFw = 0;
 
-    // 1. Purge all Central Tenant Databases
+    // 1. Purge each Central Tenant Database using THAT tenant's own retention policy
     try {
       const tenantDbManager = require('../config/tenantDbManager');
       const tenantsRes = await db.query("SELECT tenant_id FROM tenants WHERE status = 'active'");
       for (const t of tenantsRes.rows) {
         try {
           const tPool = await tenantDbManager.getTenantPool(t.tenant_id);
-          const tEv = await tPool.query(
-            "DELETE FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
-            [evDays]
-          );
-          const tFw = await tPool.query(
-            "DELETE FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
-            [fwDays]
-          );
+          let tEvDays = evDays;
+          let tFwDays = fwDays;
+
+          const tSettings = await tPool.query(
+            'SELECT local_retention_days, retention_events_days, retention_fw_days FROM settings LIMIT 1'
+          ).catch(() => ({ rows: [] }));
+          if (tSettings.rows.length > 0) {
+            const tBase = parseInt(tSettings.rows[0].local_retention_days || 30, 10);
+            tEvDays = parseInt(tSettings.rows[0].retention_events_days ?? tBase, 10);
+            tFwDays = parseInt(tSettings.rows[0].retention_fw_days ?? tBase, 10);
+          }
+
+          if (tEvDays <= 0 && tFwDays <= 0) continue;
+
+          const tEv = tEvDays > 0
+            ? await tPool.query("DELETE FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1)", [tEvDays])
+            : { rowCount: 0 };
+          const tFw = tFwDays > 0
+            ? await tPool.query("DELETE FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1)", [tFwDays])
+            : { rowCount: 0 };
+          if (tFwDays > 0) {
+            await tPool.query(
+              "DELETE FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
+              [tFwDays]
+            ).catch(() => {});
+          }
+
+          const tDeleted = (tEv.rowCount || 0) + (tFw.rowCount || 0);
           await tPool.query(
-            "DELETE FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
-            [fwDays]
+            'UPDATE settings SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = 1',
+            [tDeleted]
           ).catch(() => {});
+
           totalDeletedEvents += tEv.rowCount || 0;
           totalDeletedFw += tFw.rowCount || 0;
         } catch (tErr) {

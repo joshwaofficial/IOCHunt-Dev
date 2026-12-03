@@ -137,6 +137,21 @@ async function processBatch(streamKey, messages) {
 
     const client = await pool.connect();
     try {
+      // Load this tenant's own whitelist before BEGIN so missing table never aborts the transaction
+      const tenantWlIps = new Set();
+      const tenantWlDomains = new Set();
+      const tenantWlHashes = new Set();
+      try {
+        const wlRes = await client.query('SELECT ioc_type, ioc_value FROM threat_intel_whitelist');
+        for (const row of (wlRes.rows || [])) {
+          const val = (row.ioc_value || '').trim();
+          if (!val) continue;
+          if (row.ioc_type === 'ip') tenantWlIps.add(val);
+          else if (row.ioc_type === 'domain') tenantWlDomains.add(val.toLowerCase());
+          else if (row.ioc_type === 'sha256') tenantWlHashes.add(val.toLowerCase());
+        }
+      } catch (_) {}
+
       await client.query('BEGIN');
       
       if (data.events.length > 0) {
@@ -157,12 +172,13 @@ async function processBatch(streamKey, messages) {
           // 🎯 Real-Time Threat Hunting SHA256 Check (5 Nanoseconds)
           const rawHash = (event.sha256 || event.file_hash || '').toLowerCase().trim();
           let matchedHash = null;
-          if (rawHash && rawHash.length === 64 && threatCache.hashes.has(rawHash)) {
+          if (rawHash && rawHash.length === 64 && threatCache.hashes.has(rawHash) && !tenantWlHashes.has(rawHash)) {
             matchedHash = rawHash;
           } else if (event.message && threatCache.hashes.size > 0) {
             const hashMatch = event.message.match(/\b([a-f0-9]{64})\b/i);
-            if (hashMatch && threatCache.hashes.has(hashMatch[1].toLowerCase())) {
-              matchedHash = hashMatch[1].toLowerCase();
+            const candidateHash = hashMatch ? hashMatch[1].toLowerCase() : null;
+            if (candidateHash && threatCache.hashes.has(candidateHash) && !tenantWlHashes.has(candidateHash)) {
+              matchedHash = candidateHash;
             }
           }
 
@@ -214,9 +230,15 @@ async function processBatch(streamKey, messages) {
             event.cfgobj = rawDomain;
           }
 
-          const isDstBad = dstIp ? (threatCache.ips.has(dstIp) || threatCache.ips.has(rawDst)) : false;
-          const isSrcBad = srcIp ? (threatCache.ips.has(srcIp) || threatCache.ips.has(rawSrc)) : false;
-          const isDomainBad = rawDomain ? threatCache.domains.has(rawDomain) : false;
+          const isDstBad = dstIp && !tenantWlIps.has(dstIp) && !tenantWlIps.has(rawDst)
+            ? (threatCache.ips.has(dstIp) || threatCache.ips.has(rawDst))
+            : false;
+          const isSrcBad = srcIp && !tenantWlIps.has(srcIp) && !tenantWlIps.has(rawSrc)
+            ? (threatCache.ips.has(srcIp) || threatCache.ips.has(rawSrc))
+            : false;
+          const isDomainBad = rawDomain && !tenantWlDomains.has(rawDomain)
+            ? threatCache.domains.has(rawDomain)
+            : false;
 
           if (isDstBad || isSrcBad || isDomainBad) {
             const hit = isDstBad ? dstIp : (isSrcBad ? srcIp : rawDomain);

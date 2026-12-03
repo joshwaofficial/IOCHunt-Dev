@@ -113,7 +113,8 @@ const getRetentionStatus = async (req, res) => {
     let lastCleanupCount = 0;
 
     if (target === 'central_tenant') {
-      let settingsRes = await db.query(
+      const qTenant = req.queryTenant || db.query.bind(db);
+      let settingsRes = await qTenant(
         'SELECT local_retention_days, retention_events_days, retention_fw_days, updated_at, last_cleanup_at, last_cleanup_count FROM settings LIMIT 1'
       ).catch(() => ({ rows: [] }));
 
@@ -267,8 +268,26 @@ const updateRetentionPolicy = async (req, res) => {
     await ensureRetentionSchema();
 
     if (target === 'central_tenant') {
-      // ── Central Server Workspace Retention Policy ──
-      const existing = await db.query(
+      // ── Tenant-Isolated Workspace Retention Policy ──
+      const qTenant = req.queryTenant || db.query.bind(db);
+      await qTenant(`
+        CREATE TABLE IF NOT EXISTS settings (
+          id SERIAL PRIMARY KEY,
+          local_retention_days INTEGER DEFAULT 30,
+          retention_events_days INTEGER DEFAULT 30,
+          retention_fw_days INTEGER DEFAULT 30,
+          threat_intel_config TEXT DEFAULT '{}',
+          last_cleanup_at TIMESTAMP,
+          last_cleanup_count INTEGER DEFAULT 0,
+          updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+      `).catch(() => {});
+      await qTenant('ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_events_days INTEGER DEFAULT 30').catch(() => {});
+      await qTenant('ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_fw_days INTEGER DEFAULT 30').catch(() => {});
+      await qTenant('ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_at TIMESTAMP').catch(() => {});
+      await qTenant('ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_count INTEGER DEFAULT 0').catch(() => {});
+
+      const existing = await qTenant(
         'SELECT id, local_retention_days, retention_events_days, retention_fw_days FROM settings LIMIT 1'
       ).catch(() => ({ rows: [] }));
 
@@ -282,7 +301,7 @@ const updateRetentionPolicy = async (req, res) => {
       const finalGeneral = genDays !== null ? genDays : (evDays !== null ? evDays : currentGen);
 
       if (existing.rows.length > 0) {
-        await db.query(
+        await qTenant(
           `UPDATE settings 
            SET local_retention_days = $1, 
                retention_events_days = $2, 
@@ -292,7 +311,7 @@ const updateRetentionPolicy = async (req, res) => {
           [finalGeneral, finalEv, finalFw, existing.rows[0].id]
         );
       } else {
-        await db.query(
+        await qTenant(
           `INSERT INTO settings (id, local_retention_days, retention_events_days, retention_fw_days, updated_at) 
            VALUES (1, $1, $2, $3, CURRENT_TIMESTAMP)`,
           [finalGeneral, finalEv, finalFw]
@@ -492,8 +511,8 @@ const purgeExpiredData = async (req, res) => {
         return res.status(500).json({ error: 'Failed to purge central tenant data: ' + err.message });
       }
 
-      // Record last cleanup statistics strictly in central settings table
-      await db.query(
+      // Record last cleanup statistics in this tenant's own settings table
+      await req.queryTenant(
         'UPDATE settings SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = 1',
         [deletedEvents + deletedFw]
       ).catch(() => {});

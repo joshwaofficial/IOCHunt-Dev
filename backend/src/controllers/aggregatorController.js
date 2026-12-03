@@ -269,7 +269,7 @@ const getAggregatorLogs = async (req, res) => {
     const agg = aggRes.rows[0];
     
     // Security check: only allow viewing logs for aggregators belonging to this tenant
-    if (agg.tenant_id && agg.tenant_id !== tenantId && tenantId !== 'default') {
+    if (agg.tenant_id && agg.tenant_id !== tenantId) {
       return res.status(403).json({ error: 'Access denied: aggregator belongs to another tenant' });
     }
 
@@ -328,7 +328,7 @@ const deleteAggregator = async (req, res) => {
     const agg = aggRes.rows[0];
 
     // Security check: only allow deleting aggregators belonging to this tenant
-    if (agg.tenant_id && agg.tenant_id !== tenantId && tenantId !== 'default') {
+    if (agg.tenant_id && agg.tenant_id !== tenantId) {
       return res.status(403).json({ error: 'Access denied: aggregator belongs to another tenant' });
     }
 
