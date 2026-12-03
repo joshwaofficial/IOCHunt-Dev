@@ -19,7 +19,7 @@ router.post('/pair', aggregatorPairLimiter, aggregatorController.pair);
 
 
 // Admin listing aggregators & health
-router.get('/', requireSession, aggregatorController.getAggregators);
+router.get('/', requireSession, requireAdmin, aggregatorController.getAggregators);
 
 // View logs for a specific aggregator
 router.get('/:id/logs', requireSession, aggregatorController.getAggregatorLogs);

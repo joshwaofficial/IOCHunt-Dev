@@ -158,10 +158,10 @@ const batchIngest = async (req, res) => {
     const totalAgents = data.total_agents !== undefined ? data.total_agents : data.machines.length;
     // Removing the aggregators table update since it is now in the control plane
 
-    // 7. SSE Broadcast
+    // 7. SSE Broadcast (scoped to tenant)
     data.events.forEach(e => {
       if (e.severity === 'critical' || e.severity === 'high') {
-        sseBroadcaster.broadcast('new_event', { ...e, aggregator_name: 'direct' });
+        sseBroadcaster.broadcast('new_event', { ...e, aggregator_name: 'direct' }, req.tenantId);
       }
     });
 
@@ -169,7 +169,7 @@ const batchIngest = async (req, res) => {
       name: tenant.company_name,
       last_sync: new Date(),
       agent_count: totalAgents
-    });
+    }, req.tenantId);
 
     // 8. Fetch global policies and groups to send back to aggregator
     const globalPoliciesRes = await req.queryTenant('SELECT machine, policy_json, updated_at FROM policies WHERE policy_json IS NOT NULL');
@@ -251,7 +251,7 @@ const ingestEvents = async (req, res) => {
 
     events.forEach(e => {
       if (!e.is_noise) {
-        sseBroadcaster.broadcast('new_event', { ...e, machine, label: safeLabel, aggregator_name: 'direct' });
+        sseBroadcaster.broadcast('new_event', { ...e, machine, label: safeLabel, aggregator_name: 'direct' }, tenant.tenant_id);
       }
     });
 

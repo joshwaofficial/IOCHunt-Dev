@@ -202,10 +202,11 @@ async function ingestAgentLogs(req, res) {
     }
 
     if (uniqueRows.length > 0) {
-      // Realtime SSE broadcast for analysts
+      // Realtime SSE broadcast for analysts (scoped to this tenant)
+      const sseTenant = req.tenantId || 'default';
       for (const e of uniqueRows) {
         if (!e.is_noise) {
-          sseBroadcaster.broadcast('new_event', { ...e, label: label || machine, aggregator_name: aggregatorName });
+          sseBroadcaster.broadcast('new_event', { ...e, label: label || machine, aggregator_name: aggregatorName }, sseTenant);
         }
       }
 

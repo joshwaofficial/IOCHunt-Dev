@@ -150,17 +150,17 @@ app.get('/api/firewall/stats', requireSessionOrKey, firewallController.getFirewa
 app.get('/api/firewall/alerts', requireSessionOrKey, firewallController.getSecurityAlerts);
 app.get('/api/firewall/live', requireSessionOrKey, firewallController.getLiveEvents);
 app.get('/api/firewall/config-info', requireSessionOrKey, firewallController.getConfigInfo);
-app.post('/api/firewall/ingest', express.json({ limit: '10mb' }), express.text({ limit: '10mb' }), firewallController.ingestSyslog);
+app.post('/api/firewall/ingest', requireSessionOrKey, express.json({ limit: '10mb' }), express.text({ limit: '10mb' }), firewallController.ingestSyslog);
 
-// SSE Real-Time Stream
-app.get('/api/stream', sseBroadcaster.subscribe);
+// SSE Real-Time Stream (authenticated + per-tenant isolated)
+app.get('/api/stream', requireSession, sseBroadcaster.subscribe);
 
 // ── Central Server Specific Modules ─────────────────────────────
 const aggregatorRoutes = require('./routes/aggregatorRoutes');
 const ingestRoutes = require('./routes/ingestRoutes');
 
 // Intercept GET /api/aggregators to prevent 403 errors on the frontend when running as an Aggregator
-app.get('/api/aggregators', (req, res, next) => {
+app.get('/api/aggregators', requireSession, (req, res, next) => {
   const appMode = require('./config/appMode');
   if (!appMode.isCentralServer()) {
     return res.json({ data: [] });

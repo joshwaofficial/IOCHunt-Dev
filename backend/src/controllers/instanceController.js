@@ -70,6 +70,29 @@ async function getInstanceInfo(req, res) {
  */
 async function completeSetup(req, res) {
   try {
+    // Lock setup once instance is configured or an admin user already exists
+    if (getConfig().setupComplete === true) {
+      return res.status(403).json({ error: 'Instance setup is already complete and locked.' });
+    }
+
+    try {
+      const cfgRes = await db.query('SELECT setup_complete FROM instance_config WHERE id = 1');
+      if (cfgRes.rows.length > 0 && (cfgRes.rows[0].setup_complete === true || cfgRes.rows[0].setup_complete === 1)) {
+        return res.status(403).json({ error: 'Instance setup is already complete and locked.' });
+      }
+    } catch (_) {
+      // Table may not exist yet on a fresh installation
+    }
+
+    try {
+      const adminRes = await db.query("SELECT 1 FROM users WHERE role = 'ADMIN' LIMIT 1");
+      if (adminRes.rows.length > 0) {
+        return res.status(403).json({ error: 'An administrator account already exists. Setup is locked.' });
+      }
+    } catch (_) {
+      // Table may not exist yet on a fresh installation
+    }
+
     const {
       mode,
       instance_name,
@@ -117,18 +140,17 @@ async function completeSetup(req, res) {
         ALTER TABLE users ADD COLUMN IF NOT EXISTS force_password_change INTEGER DEFAULT 0;
       `);
 
-      // Insert/Update Primary Administrator
+      // Insert Primary Administrator (never overwrite an existing user)
       const userInsertRes = await db.query(`
         INSERT INTO users (username, password_hash, salt, role, email, force_password_change, created_at)
         VALUES ($1, $2, $3, 'ADMIN', $4, 0, $5)
-        ON CONFLICT (username) DO UPDATE SET
-          password_hash = EXCLUDED.password_hash,
-          salt = EXCLUDED.salt,
-          role = 'ADMIN',
-          email = EXCLUDED.email,
-          force_password_change = 0
+        ON CONFLICT (username) DO NOTHING
         RETURNING id, username, role
       `, [username, hash, salt, typeof admin_email === 'string' ? admin_email.trim() : '', createdAt]);
+
+      if (userInsertRes.rows.length === 0) {
+        return res.status(409).json({ error: 'Administrator account already exists. Setup is locked.' });
+      }
 
       const adminUser = userInsertRes.rows[0];
 
