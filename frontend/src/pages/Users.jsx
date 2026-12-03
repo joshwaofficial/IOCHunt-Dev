@@ -115,6 +115,7 @@ export default function Users() {
 
   // Confirmation dialog
   const [confirmDialog, setConfirmDialog] = useState({ isOpen: false, title: '', message: '', onConfirm: null, type: 'primary' });
+  const [disableMfaModal, setDisableMfaModal] = useState({ isOpen: false, user: null, password: '', totp: '', loading: false });
   const [alertDialog, setAlertDialog] = useState({ isOpen: false, title: '', message: '', type: 'info' });
 
   // Add User Form
@@ -475,6 +476,14 @@ export default function Users() {
 
   // Existing Disable MFA Handler
   const handleDisableMfa = (user) => {
+    const isSelf = String(user.id) === String(currentUser?.id) ||
+      (Boolean(currentUser?.username) && user.username?.toLowerCase() === currentUser?.username?.toLowerCase());
+
+    if (isSelf) {
+      setDisableMfaModal({ isOpen: true, user, password: '', totp: '', loading: false });
+      return;
+    }
+
     setConfirmDialog({
       isOpen: true,
       title: 'Disable MFA',
@@ -490,6 +499,29 @@ export default function Users() {
         }
       }
     });
+  };
+
+  const submitSelfDisableMfa = async (e) => {
+    e.preventDefault();
+    const targetUser = disableMfaModal.user;
+    if (!targetUser) return;
+    if (!disableMfaModal.password && !disableMfaModal.totp) {
+      setAlertDialog({ isOpen: true, title: 'Error', message: 'Enter your password or current 6-digit TOTP code.', type: 'danger' });
+      return;
+    }
+    setDisableMfaModal(prev => ({ ...prev, loading: true }));
+    try {
+      await axios.post(`/api/users/${targetUser.id}/mfa-disable`, {
+        password: disableMfaModal.password || undefined,
+        totp: disableMfaModal.totp || undefined
+      });
+      setDisableMfaModal({ isOpen: false, user: null, password: '', totp: '', loading: false });
+      fetchData();
+      toast.success('MFA disabled successfully');
+    } catch (err) {
+      setDisableMfaModal(prev => ({ ...prev, loading: false }));
+      setAlertDialog({ isOpen: true, title: 'Error', message: err.response?.data?.error || 'Failed to disable MFA', type: 'danger' });
+    }
   };
 
   // Existing Toggle Role Handler
@@ -1845,6 +1877,57 @@ export default function Users() {
             )}
           </div>
         </>
+      )}
+
+      {/* Self Disable MFA Re-Auth Modal */}
+      {disableMfaModal.isOpen && (
+        <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.6)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(3px)' }}>
+          <form onSubmit={submitSelfDisableMfa} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', padding: '24px', width: '90%', maxWidth: '420px', boxShadow: '0 20px 25px -5px rgba(0,0,0,0.2)' }}>
+            <h3 style={{ margin: '0 0 8px', fontSize: '18px', fontWeight: 800, color: 'var(--text)' }}>Confirm Disable MFA</h3>
+            <p style={{ margin: '0 0 18px', fontSize: '13px', color: 'var(--muted)', lineHeight: 1.5 }}>
+              For your security, enter your account password or current 6-digit authenticator code to disable MFA.
+            </p>
+            <div style={{ marginBottom: '12px' }}>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase' }}>Password</label>
+              <input
+                type="password"
+                value={disableMfaModal.password}
+                onChange={(e) => setDisableMfaModal(prev => ({ ...prev, password: e.target.value }))}
+                placeholder="Enter your password"
+                style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: '13px', boxSizing: 'border-box' }}
+                autoFocus
+              />
+            </div>
+            <div style={{ marginBottom: '20px' }}>
+              <label style={{ display: 'block', fontSize: '11px', fontWeight: 700, color: 'var(--muted)', marginBottom: '6px', textTransform: 'uppercase' }}>Or Current TOTP Code</label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={disableMfaModal.totp}
+                onChange={(e) => setDisableMfaModal(prev => ({ ...prev, totp: e.target.value.replace(/[^0-9]/g, '') }))}
+                placeholder="000000"
+                style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--border)', background: 'var(--bg)', color: 'var(--text)', fontSize: '13px', fontFamily: 'var(--mono)', letterSpacing: '3px', boxSizing: 'border-box' }}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '12px' }}>
+              <button
+                type="button"
+                onClick={() => setDisableMfaModal({ isOpen: false, user: null, password: '', totp: '', loading: false })}
+                style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--text)', padding: '8px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 600, cursor: 'pointer' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={disableMfaModal.loading}
+                style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '8px 16px', borderRadius: '6px', fontSize: '13px', fontWeight: 700, cursor: 'pointer', opacity: disableMfaModal.loading ? 0.65 : 1 }}
+              >
+                {disableMfaModal.loading ? 'Disabling...' : 'Disable MFA'}
+              </button>
+            </div>
+          </form>
+        </div>
       )}
 
       {/* Confirmation Dialog */}
