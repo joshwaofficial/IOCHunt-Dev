@@ -229,6 +229,9 @@ async function resetMachineOverride(req, res) {
     if (appMode.isAggregator()) return res.status(403).json({ error: 'Policies are managed centrally. This instance is read-only.' });
     const groupId = req.params.id;
     const rawMachine = req.params.machine;
+    if (!rawMachine || (rawMachine !== 'all' && !isIdentifier(rawMachine, 1, 128))) {
+      return res.status(400).json({ error: 'Invalid machine identifier' });
+    }
     const preserveLocalDlp = req.body?.preserveLocalDlp !== false;
     const now = Math.floor(Date.now() / 1000);
 

@@ -30,8 +30,8 @@ export default function SetupPassword() {
 
   const handleSetup = async (e) => {
     e.preventDefault();
-    if (!hasMinLength) {
-      return setError('Password must be at least 8 characters long');
+    if (strength < 100) {
+      return setError('Password must meet all complexity requirements');
     }
     if (!passwordsMatch) {
       return setError('Password confirmation does not match');
@@ -204,7 +204,7 @@ export default function SetupPassword() {
             <button
               type="submit"
               className="btn btn-primary"
-              disabled={isLoading || strength < 50 || !passwordsMatch}
+              disabled={isLoading || strength < 100 || !passwordsMatch}
               style={{
                 height: '42px',
                 marginTop: '10px',

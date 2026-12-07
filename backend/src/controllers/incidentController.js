@@ -260,10 +260,36 @@ async function updateIncident(req, res) {
     const changes = [];
     const auditLines = [];
 
-    if (title !== undefined && title !== inc.title) { changes.push(['title', title]); auditLines.push(`Title changed.`); }
-    if (description !== undefined && description !== inc.description) { changes.push(['description', description]); }
-    if (priority !== undefined && priority !== inc.priority) { changes.push(['priority', priority]); auditLines.push(`Priority changed to ${priority}.`); }
-    if (machine !== undefined && machine !== inc.machine) { changes.push(['machine', machine]); }
+    if (title !== undefined) {
+      if (typeof title !== 'string' || !sanitizeText(title).trim()) {
+        return res.status(400).json({ error: 'Invalid incident title' });
+      }
+      const cleanTitle = sanitizeText(title).trim().slice(0, 255);
+      if (cleanTitle !== inc.title) { changes.push(['title', cleanTitle]); auditLines.push(`Title changed.`); }
+    }
+    if (description !== undefined) {
+      if (typeof description !== 'string') {
+        return res.status(400).json({ error: 'Invalid incident description' });
+      }
+      const cleanDesc = sanitizeText(description);
+      if (cleanDesc !== inc.description) { changes.push(['description', cleanDesc]); }
+    }
+    if (priority !== undefined) {
+      if (!VALID_PRIORITIES.includes(priority)) {
+        return res.status(400).json({ error: `Invalid priority. Allowed: ${VALID_PRIORITIES.join(', ')}` });
+      }
+      if (priority !== inc.priority) { changes.push(['priority', priority]); auditLines.push(`Priority changed to ${priority}.`); }
+    }
+    if (machine !== undefined) {
+      if (machine !== null && typeof machine !== 'string') {
+        return res.status(400).json({ error: 'Invalid machine identifier' });
+      }
+      const cleanMachine = machine ? sanitizeText(machine).trim().slice(0, 255) : '';
+      if (cleanMachine !== inc.machine) { changes.push(['machine', cleanMachine]); }
+    }
+    if (status !== undefined && !VALID_STATUSES.includes(status)) {
+      return res.status(400).json({ error: `Invalid status. Allowed: ${VALID_STATUSES.join(', ')}` });
+    }
     if (assigned_to !== undefined && assigned_to !== inc.assigned_to) {
       if (assigned_to) {
         const User = require('../models/User');

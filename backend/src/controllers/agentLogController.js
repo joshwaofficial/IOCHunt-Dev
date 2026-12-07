@@ -139,7 +139,7 @@ async function ingestAgentLogs(req, res) {
             insertParams.push(
               aggregatorName,
               e.machine,
-              label || e.machine,
+              safeLabel || e.machine,
               e.ts,
               e.tag,
               e.severity,
@@ -164,7 +164,7 @@ async function ingestAgentLogs(req, res) {
             last_seen   = NOW(),
             event_count = machines.event_count + EXCLUDED.event_count,
             ip          = EXCLUDED.ip
-        `, [machine, aggregatorName, machine, label || machine, uniqueRows.length, clientIp]);
+        `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
 
         await client.query('COMMIT');
 
@@ -179,7 +179,7 @@ async function ingestAgentLogs(req, res) {
             for (const ce of criticalEvents) {
               pipeline.rpush(`critical_alert_buffer:${tenantId}`, JSON.stringify({
                 machine: ce.machine,
-                label: label || ce.machine,
+                label: safeLabel || ce.machine,
                 tag: ce.tag || 'CRITICAL',
                 category: ce.category || 'SECURITY',
                 message: ce.message || '',
@@ -206,7 +206,7 @@ async function ingestAgentLogs(req, res) {
       const sseTenant = req.tenantId || 'default';
       for (const e of uniqueRows) {
         if (!e.is_noise) {
-          sseBroadcaster.broadcast('new_event', { ...e, label: label || machine, aggregator_name: aggregatorName }, sseTenant);
+          sseBroadcaster.broadcast('new_event', { ...e, label: safeLabel || machine, aggregator_name: aggregatorName }, sseTenant);
         }
       }
 

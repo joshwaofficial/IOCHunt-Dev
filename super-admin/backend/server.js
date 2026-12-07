@@ -139,7 +139,7 @@ if (process.env.NODE_ENV !== 'production') {
 
 app.use(cors({
   origin: (origin, callback) => {
-    if (!origin) return callback(null, true);
+    if (!origin) return callback(null, false);
     const norm = origin.trim().replace(/\/+$/, '').toLowerCase();
     if (superAdminTrustedOrigins.has(norm)) {
       return callback(null, true);
@@ -760,6 +760,21 @@ app.post('/api/super/change-password', superAuthMiddleware, superPasswordLimiter
   }
 });
 
+// Cached per-tenant DB connection pools for super-admin queries
+const superTenantPools = new Map();
+function getSuperTenantPool(dbName, parsedUrl) {
+  if (superTenantPools.has(dbName)) {
+    return superTenantPools.get(dbName);
+  }
+  const tConnStr = `postgres://${parsedUrl.username}:${parsedUrl.password}@${parsedUrl.hostname}:${parsedUrl.port || 5432}/${dbName}`;
+  const tPool = new Pool({ connectionString: tConnStr, max: 2, idleTimeoutMillis: 30000, connectionTimeoutMillis: 1500 });
+  tPool.on('error', () => {
+    superTenantPools.delete(dbName);
+  });
+  superTenantPools.set(dbName, tPool);
+  return tPool;
+}
+
 // ── List All Tenants ────────────────────────────────────────────
 app.get('/api/super/companies', superAuthMiddleware, async (req, res) => {
   try {
@@ -778,8 +793,7 @@ app.get('/api/super/companies', superAuthMiddleware, async (req, res) => {
       let adminUsername = 'admin';
       if (company.status === 'active' && company.db_name) {
         try {
-          const tConnStr = `postgres://${parsedUrl.username}:${parsedUrl.password}@${parsedUrl.hostname}:${parsedUrl.port || 5432}/${company.db_name}`;
-          const tPool = new Pool({ connectionString: tConnStr, max: 1, connectionTimeoutMillis: 1000 });
+          const tPool = getSuperTenantPool(company.db_name, parsedUrl);
           const [mRes, uRes] = await Promise.all([
             tPool.query('SELECT COUNT(*) AS count FROM machines'),
             tPool.query("SELECT username FROM users WHERE role = 'ADMIN' ORDER BY id ASC LIMIT 1")
@@ -788,7 +802,6 @@ app.get('/api/super/companies', superAuthMiddleware, async (req, res) => {
           if (uRes.rows.length > 0 && uRes.rows[0].username) {
             adminUsername = uRes.rows[0].username;
           }
-          await tPool.end();
         } catch (_) {
           // tenant DB timeout or unreachable, default to 0
         }
@@ -959,11 +972,9 @@ app.get('/api/super/stats', superAuthMiddleware, async (req, res) => {
       for (const t of activeTenantList.rows) {
         try {
           const parsedUrl = new URL(process.env.SUPER_ADMIN_DATABASE_URL || process.env.DATABASE_URL);
-          const tConnStr = `postgres://${parsedUrl.username}:${parsedUrl.password}@${parsedUrl.hostname}:${parsedUrl.port || 5432}/${t.db_name}`;
-          const tPool = new Pool({ connectionString: tConnStr, max: 1, connectionTimeoutMillis: 1500 });
+          const tPool = getSuperTenantPool(t.db_name, parsedUrl);
           const mRes = await tPool.query('SELECT COUNT(*) AS count FROM machines');
           totalEnrolledAgents += parseInt(mRes.rows[0]?.count || 0, 10);
-          await tPool.end();
         } catch (tErr) {
           // ignore individual tenant DB connection timeout
         }

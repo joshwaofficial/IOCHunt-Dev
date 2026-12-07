@@ -272,19 +272,21 @@ exports.getDevices = async (req, res) => {
 exports.getLiveEvents = async (req, res) => {
   try {
     const { last_id = 0, limit = 50, aggregator, device } = req.query;
-    const p = [Number(last_id)];
+    const safeLastId = parseSafeInt(last_id, 0, 0, Number.MAX_SAFE_INTEGER);
+    const safeLimit = parseSafeInt(limit, 50, 1, 500);
+    const p = [safeLastId];
     let pIdx = 2;
     const conds = ['id>$1'];
     
     if (aggregator) { conds.push(`aggregator_name=$${pIdx++}`); p.push(aggregator); }
     if (device) { conds.push(`devname=$${pIdx++}`); p.push(device); }
     
-    p.push(Number(limit));
+    p.push(safeLimit);
     const query = `SELECT * FROM fw_events WHERE ${conds.join(' AND ')} ORDER BY id ASC LIMIT $${pIdx}`;
     
     const eventsRes = await req.queryTenant(query, p);
     const events = eventsRes.rows;
-    res.json({ events, last_id: events.length ? events[events.length - 1].id : Number(last_id) });
+    res.json({ events, last_id: events.length ? events[events.length - 1].id : safeLastId });
   } catch (e) { 
     console.error('[Firewall Error]', e.message);
     res.status(500).json({ error: 'Failed to retrieve live firewall events' }); 
@@ -365,7 +367,8 @@ exports.getSecurityAlerts = async (req, res) => {
       OR (raw LIKE '%otp%' AND raw NOT LIKE '%smtp%')
     )`);
 
-    params.push(Number(limit));
+    const safeLimit = parseSafeInt(limit, 500, 1, 2000);
+    params.push(safeLimit);
 
     const rowsRes = await req.queryTenant(`
       SELECT id, devname AS machine, ts, severity, src_ip, raw AS message
@@ -557,7 +560,10 @@ exports.getConfigInfo = async (req, res) => {
   try {
     const tenantId = req.tenantId || req.session?.tenant_id || req.session?.user?.tenant_id || 'default';
     const isAgg = appMode.isAggregator();
-    const serverHost = req.headers['x-forwarded-host'] || req.headers.host?.split(':')[0] || '72.62.241.39';
+    let serverHost = req.headers['x-forwarded-host'] || req.headers.host?.split(':')[0] || 'localhost';
+    if (process.env.FRONTEND_URL) {
+      try { serverHost = new URL(process.env.FRONTEND_URL).hostname; } catch (_) {}
+    }
 
     let syslogPort = 5515;
 

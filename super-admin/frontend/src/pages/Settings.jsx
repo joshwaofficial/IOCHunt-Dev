@@ -95,7 +95,8 @@ export default function Settings() {
     try {
       const res = await axios.post('/api/super/change-password', {
         current_password: passwordForm.currentPassword,
-        new_password: passwordForm.newPassword
+        new_password: passwordForm.newPassword,
+        confirm_password: passwordForm.confirmPassword
       });
       showAlert('success', res.data?.message || 'Master password updated! Active sessions terminated. Redirecting to login...');
       setPasswordForm({ currentPassword: '', newPassword: '', confirmPassword: '' });

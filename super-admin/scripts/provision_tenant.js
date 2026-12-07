@@ -14,7 +14,6 @@ const { Pool } = require('pg');
 const crypto = require('crypto');
 const path = require('path');
 const fs = require('fs');
-const net = require('net');
 
 // Load environment variables
 const envPaths = [
@@ -29,23 +28,22 @@ for (const p of envPaths) {
   }
 }
 
-// ── Helper: Find an available UDP port for syslog ───────────────
-function findAvailablePort(startingPort) {
-  return new Promise((resolve) => {
-    let port = startingPort;
-    function check() {
-      const server = net.createServer();
-      server.listen(port, () => {
-        server.once('close', () => resolve(port));
-        server.close();
-      });
-      server.on('error', () => {
-        port++;
-        check();
-      });
-    }
-    check();
-  });
+// ── Helper: Find next unallocated UDP syslog port from Control Plane DB ──
+async function findAvailablePort(startingPort, controlPlaneUrl) {
+  const start = parseInt(startingPort, 10) || 9500;
+  const used = new Set([5514, 5516]); // Reserved default/aggregator ports
+  const cpPool = new Pool({ connectionString: controlPlaneUrl, max: 1 });
+  try {
+    const tRes = await cpPool.query('SELECT syslog_port FROM tenants WHERE syslog_port IS NOT NULL').catch(() => ({ rows: [] }));
+    for (const r of tRes.rows) used.add(Number(r.syslog_port));
+    const sRes = await cpPool.query('SELECT port FROM syslog_port_map WHERE enabled = TRUE').catch(() => ({ rows: [] }));
+    for (const r of sRes.rows) used.add(Number(r.port));
+  } finally {
+    await cpPool.end().catch(() => {});
+  }
+  let port = start;
+  while (used.has(port) && port < 65535) port++;
+  return port;
 }
 
 // ── Helper: Hash password (same as cryptoHelper) ────────────────
@@ -87,17 +85,20 @@ async function provisionTenant({
   const safeId = company_id.trim().toLowerCase().replace(/[^a-z0-9_]/g, '_');
   const dbName = `iochunt_tenant_${safeId}`;
   const dbUser = `tenant_${safeId}`;
+  if (!/^[a-z0-9_]{1,63}$/.test(dbName) || !/^[a-z0-9_]{1,63}$/.test(dbUser)) {
+    throw new Error('Invalid company_id for database provisioning.');
+  }
   const dbPassword = crypto.randomBytes(24).toString('hex');
   const apiKey = crypto.randomBytes(16).toString('base64url');
   const apiKeyHash = crypto.createHash('sha256').update(apiKey).digest('hex');
-
-  // Find an available syslog port
-  const syslog_port = await findAvailablePort(startingSyslogPort || 9500);
 
   // ── STAGE 1: Connect to central PostgreSQL as provisioning admin ──
   const provisioningUrl = process.env.PROVISIONING_DB_URL
     || process.env.SUPER_ADMIN_DATABASE_URL
     || process.env.DATABASE_URL;
+
+  // Find an available syslog port from the control plane DB
+  const syslog_port = await findAvailablePort(startingSyslogPort || 9500, provisioningUrl);
 
   // Parse the provisioning URL to get host/port for connecting to the maintenance DB
   const parsedUrl = new URL(provisioningUrl);

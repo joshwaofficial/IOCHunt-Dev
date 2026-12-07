@@ -31,7 +31,10 @@ const esc = (s) => (s || '').toString().replace(/&amp;/g, '&').replace(/&lt;/g, 
 
 const formatTime = (ts) => {
   if (!ts) return '';
-  const utc = ts.endsWith('Z') ? ts : ts;
+  const str = String(ts).trim();
+  const utc = (str.endsWith('Z') || str.includes('+'))
+    ? str
+    : (str.includes('T') ? `${str}Z` : `${str.replace(' ', 'T')}Z`);
   const d = new Date(utc);
   if (isNaN(d)) return ts.slice(0, 16);
   const pad = n => n.toString().padStart(2, '0');

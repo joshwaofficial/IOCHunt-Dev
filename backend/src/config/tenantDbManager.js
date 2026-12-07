@@ -192,6 +192,9 @@ async function getTenantPool(tenantId) {
   // Ensure performance indexes and schema migrations exist (executed once per process lifetime)
   if (!initializedTenantIndexes.has(tenantId)) {
     initializedTenantIndexes.add(tenantId);
+    if (!/^[a-z0-9_]{1,63}$/i.test(tenant.db_user || '')) {
+      throw new Error(`Invalid tenant db_user identifier: ${tenant.db_user}`);
+    }
     try {
       const tenantAdminConnStr = `postgres://${parsedUrl.username}:${parsedUrl.password}@${parsedUrl.hostname}:${parsedUrl.port || 5432}/${tenant.db_name}`;
       const adminMigPool = new Pool({ connectionString: tenantAdminConnStr, max: 1 });
@@ -334,6 +337,9 @@ async function provisionTenantDb(opts) {
   const safeId = tenantId.replace(/[^a-z0-9_]/g, '_').toLowerCase();
   const dbName = `iochunt_tenant_${safeId}`;
   const dbUser = `tenant_${safeId}`;
+  if (!/^[a-z0-9_]{1,63}$/.test(dbName) || !/^[a-z0-9_]{1,63}$/.test(dbUser)) {
+    throw new Error('Invalid tenant identifier for database provisioning.');
+  }
   const dbPassword = crypto.randomBytes(24).toString('hex');
   const apiKey = crypto.randomBytes(16).toString('base64url');
   const apiKeyHash = crypto.createHash('sha256').update(apiKey).digest('hex');

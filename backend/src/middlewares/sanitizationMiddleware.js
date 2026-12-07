@@ -4,9 +4,14 @@
 
 const { stripControlChars, sanitizeText } = require('../utils/inputValidator');
 
+const PASSWORD_KEYS = new Set([
+  'password', 'current_password', 'new_password', 'confirm_password',
+  'admin_password', 'currentPassword', 'newPassword', 'confirmPassword'
+]);
+
 /**
  * Recursively sanitizes objects and arrays against prototype pollution,
- * null bytes, and malicious script tags.
+ * null bytes, and malicious script tags (preserving password whitespace).
  */
 function deepSanitize(obj, depth = 0) {
   if (depth > 20 || !obj || typeof obj !== 'object') {
@@ -29,7 +34,7 @@ function deepSanitize(obj, depth = 0) {
 
     const safeKey = stripControlChars(key).trim();
     if (typeof value === 'string') {
-      clean[safeKey] = sanitizeText(value);
+      clean[safeKey] = PASSWORD_KEYS.has(safeKey) ? stripControlChars(value) : sanitizeText(value);
     } else if (typeof value === 'object' && value !== null) {
       clean[safeKey] = deepSanitize(value, depth + 1);
     } else {

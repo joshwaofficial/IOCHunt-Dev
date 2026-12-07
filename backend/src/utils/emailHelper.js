@@ -130,7 +130,7 @@ async function sendAssignmentEmail(incident, assignedTo, queryFn = null, tenantI
       </div>` : ''}
 
       <div style="text-align: center; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e2e8f0;">
-        <a style="display: inline-block; background: #2563eb; color: #ffffff; padding: 10px 24px; border-radius: 6px; text-decoration: none; font-weight: 700; font-size: 13px;" href="https://72.62.241.39:8082/incidents">Log In to Investigate Incident →</a>
+        <a style="display: inline-block; background: #2563eb; color: #ffffff; padding: 10px 24px; border-radius: 6px; text-decoration: none; font-weight: 700; font-size: 13px;" href="${(process.env.FRONTEND_URL || 'https://localhost:8082').replace(/\/+$/, '')}/incidents">Log In to Investigate Incident →</a>
       </div>
     </div>
 

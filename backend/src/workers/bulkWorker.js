@@ -108,8 +108,8 @@ async function processBatch(streamKey, messages) {
       }
       tenantGroups[tenantId].msgIds.push(msgId);
       
-      // Determine event type based on payload fields
-      if (payload.src_ip && payload.action) {
+      // Determine event type based on streamKey and payload fields
+      if (streamKey === 'ingest:syslog' || (payload.src_ip && payload.action && (payload.dst_ip || payload.devname || payload.proto))) {
         tenantGroups[tenantId].fw_events.push(payload);
       } else if (payload.os || payload.first_seen) {
         tenantGroups[tenantId].machines.push(payload);
