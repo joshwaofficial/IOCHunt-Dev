@@ -1,6 +1,6 @@
 
 
-const { parseSafeInt, isIdentifier } = require('../utils/inputValidator');
+const { parseSafeInt, isIdentifier, sanitizeCsvCell } = require('../utils/inputValidator');
 
 const generateReport = async (req, res) => {
   try {
@@ -143,10 +143,11 @@ const generateReport = async (req, res) => {
 
     const topTags = (await req.queryTenant(`SELECT tag, COUNT(*)::int AS n FROM events ${evWhere} GROUP BY tag ORDER BY n DESC LIMIT 25`, evParams)).rows;
 
-    // Retrieve ALL events matching the filters without any limitation
+    // Retrieve capped events matching the filters to prevent OOM on large tenants
+    const reportLimit = parseSafeInt(req.query?.limit, 1000, 1, 5000);
     const reportEvents = (await req.queryTenant(
-      `SELECT machine, ts, tag, category, severity, message FROM events ${evWhere} ORDER BY ts DESC`,
-      evParams
+      `SELECT machine, ts, tag, category, severity, message FROM events ${evWhere} ORDER BY ts DESC LIMIT $${evIdx}`,
+      [...evParams, reportLimit]
     )).rows;
 
     // ── AD attacks in window ──────────────────────────────────────────────────
@@ -154,14 +155,14 @@ const generateReport = async (req, res) => {
       OR tag LIKE '%DCSYNC%' OR tag LIKE '%KERBEROAST%' OR tag LIKE '%SPRAY%'
       OR tag LIKE '%SHADOW-CRED%' OR tag LIKE '%ESC%' OR tag LIKE '%CERTIPY%'
       OR tag LIKE '%PASS-THE-HASH%' OR tag LIKE '%SKELETON-KEY%')`;
-    const adEvents = (await req.queryTenant(`SELECT machine, ts, tag, severity, message FROM events ${adWhere} ORDER BY ts DESC`, evParams)).rows;
+    const adEvents = (await req.queryTenant(`SELECT machine, ts, tag, severity, message FROM events ${adWhere} ORDER BY ts DESC LIMIT 1000`, evParams)).rows;
 
     // ── User account events ───────────────────────────────────────────────────
     const userWhere = evWhere + ` AND (tag LIKE '%USER-CREATED%' OR tag LIKE '%USER-DELETED%'
       OR tag LIKE '%USER-ENABLED%' OR tag LIKE '%USER-DISABLED%'
       OR tag LIKE '%GROUP-MEMBER%' OR tag LIKE '%LOG-CLEARED%'
       OR tag LIKE '%PASSWORD-RESET%' OR tag LIKE '%AUDIT-POLICY%')`;
-    const userEvents = (await req.queryTenant(`SELECT machine, ts, tag, severity, message FROM events ${userWhere} ORDER BY ts DESC`, evParams)).rows;
+    const userEvents = (await req.queryTenant(`SELECT machine, ts, tag, severity, message FROM events ${userWhere} ORDER BY ts DESC LIMIT 1000`, evParams)).rows;
 
     // ── Machine summary (Optimized single-query group by) ──────────────────────
     const machines = (await req.queryTenant('SELECT * FROM machines ORDER BY last_seen DESC')).rows;
@@ -721,12 +722,15 @@ const generateFirewallReport = async (req, res) => {
     const sevMap = {};
     bySevRows.forEach(r => { sevMap[(r.severity || '').toLowerCase()] = parseInt(r.n, 10); });
 
-    // ── Connection Logs (Safe SELECT * handles schema variances) ────────────
+    const safeLimit = parseSafeInt(limit, 1000, 1, 5000);
+
+    // ── Connection Logs (Capped to safeLimit to prevent OOM) ──────────────
     const rawConnRows = (await req.queryTenant(`
       SELECT *
       FROM fw_events ${whereClause}
       ORDER BY ts DESC
-    `, params)).rows;
+      LIMIT $${pIdx}
+    `, [...params, safeLimit])).rows;
 
     const connRows = rawConnRows.map(r => ({
       id: r.id,
@@ -838,7 +842,8 @@ const generateFirewallReport = async (req, res) => {
       SELECT *
       FROM fw_events ${alertWhere}
       ORDER BY ts DESC
-    `, alertParams)).rows.map(e => ({
+      LIMIT $${aIdx}
+    `, [...alertParams, safeLimit])).rows.map(e => ({
       id: e.id,
       ts: e.ts,
       machine: e.devname || e.machine || '-',
@@ -932,6 +937,11 @@ const generateFirewallReport = async (req, res) => {
         else if (actionVal === 'Delete') { alertType = 'Config Deleted'; }
         else { alertType = 'Config Changed'; }
         counts.configChange++;
+      }
+      else if (rawLow.includes('brute') || rawLow.includes('lockout') ||
+        rawLow.includes('too many failed') || rawLow.includes('max_retry')) {
+        alertType = 'Brute Force Attack';
+        counts.bruteForce++;
       }
       else if (rawLow.includes('user-add') || (cfgpath.includes('user') && actionVal === 'Add')) {
         alertType = 'User Added'; counts.configChange++;
@@ -1054,8 +1064,159 @@ const generateFirewallReport = async (req, res) => {
   }
 };
 
+/**
+ * Streaming CSV export for large datasets (200,000+ logs) without OOM.
+ * Uses keyset pagination (id < lastId) in 5,000-row chunks.
+ */
+const exportReportCsv = async (req, res) => {
+  try {
+    const { type = 'events', duration = '720', from_date = '', to_date = '', machine = '', aggregator = '', severity = '' } = req.query || {};
+
+    let fromDate, toDate;
+    if (from_date && to_date) {
+      fromDate = new Date(from_date);
+      toDate = new Date(to_date);
+      if (isNaN(fromDate.getTime()) || isNaN(toDate.getTime())) {
+        toDate = new Date();
+        fromDate = new Date(toDate.getTime() - 30 * 24 * 3600000);
+      }
+    } else {
+      const rawHours = parseFloat(duration);
+      const hours = (!isNaN(rawHours) && rawHours > 0 && rawHours <= 8760) ? rawHours : 720;
+      toDate = new Date();
+      fromDate = new Date(toDate.getTime() - hours * 3600000);
+    }
+
+    const to = toDate.toISOString().slice(0, 19).replace('T', ' ');
+    const from = fromDate.toISOString().slice(0, 19).replace('T', ' ');
+
+    const isFw = String(type).toLowerCase() === 'firewall';
+    const filename = `iochunt_${isFw ? 'firewall' : 'events'}_${fromDate.toISOString().slice(0, 10)}_to_${toDate.toISOString().slice(0, 10)}.csv`;
+
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+
+    const CHUNK_SIZE = 5000;
+    let lastId = null;
+
+    if (isFw) {
+      res.write('ID,Timestamp,Device,Aggregator,SrcIP,SrcPort,DstIP,DstPort,Action,Proto,Service,Severity,User,Message\n');
+      while (true) {
+        const conds = ['ts >= $1', 'ts <= $2'];
+        const qParams = [from, to];
+        let idx = 3;
+        if (aggregator && aggregator !== 'All Aggregators') {
+          conds.push(`aggregator_name = $${idx++}`);
+          qParams.push(aggregator);
+        }
+        if (machine) {
+          conds.push(`devname = $${idx++}`);
+          qParams.push(machine);
+        }
+        if (severity) {
+          conds.push(`LOWER(severity) = LOWER($${idx++})`);
+          qParams.push(severity);
+        }
+        if (lastId !== null) {
+          conds.push(`id < $${idx++}`);
+          qParams.push(lastId);
+        }
+        qParams.push(CHUNK_SIZE);
+        const rowsRes = await req.queryTenant(
+          `SELECT id, ts, devname, aggregator_name, src_ip, src_port, dst_ip, dst_port, action, proto, service, severity, fw_user, msg
+           FROM fw_events WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT $${idx}`,
+          qParams
+        );
+        const rows = rowsRes.rows || [];
+        if (rows.length === 0) break;
+
+        let chunk = '';
+        for (const r of rows) {
+          chunk += [
+            sanitizeCsvCell(r.id),
+            sanitizeCsvCell(r.ts ? new Date(r.ts).toISOString() : ''),
+            sanitizeCsvCell(r.devname || ''),
+            sanitizeCsvCell(r.aggregator_name || ''),
+            sanitizeCsvCell(r.src_ip || ''),
+            sanitizeCsvCell(r.src_port || 0),
+            sanitizeCsvCell(r.dst_ip || ''),
+            sanitizeCsvCell(r.dst_port || 0),
+            sanitizeCsvCell(r.action || ''),
+            sanitizeCsvCell(r.proto || ''),
+            sanitizeCsvCell(r.service || ''),
+            sanitizeCsvCell(r.severity || ''),
+            sanitizeCsvCell(r.fw_user || ''),
+            sanitizeCsvCell(r.msg || '')
+          ].map(v => `"${v}"`).join(',') + '\n';
+        }
+        res.write(chunk);
+        lastId = rows[rows.length - 1].id;
+        if (rows.length < CHUNK_SIZE) break;
+      }
+    } else {
+      res.write('ID,Timestamp,Machine,Aggregator,Severity,Category,Tag,Message\n');
+      while (true) {
+        const conds = ['ts >= $1', 'ts <= $2'];
+        const qParams = [from, to];
+        let idx = 3;
+        if (aggregator && aggregator !== 'All Aggregators') {
+          conds.push(`aggregator_name = $${idx++}`);
+          qParams.push(aggregator);
+        }
+        if (machine) {
+          conds.push(`machine = $${idx++}`);
+          qParams.push(machine);
+        }
+        if (severity) {
+          conds.push(`LOWER(severity) = LOWER($${idx++})`);
+          qParams.push(severity);
+        }
+        if (lastId !== null) {
+          conds.push(`id < $${idx++}`);
+          qParams.push(lastId);
+        }
+        qParams.push(CHUNK_SIZE);
+        const rowsRes = await req.queryTenant(
+          `SELECT id, ts, machine, aggregator_name, severity, category, tag, message
+           FROM events WHERE ${conds.join(' AND ')} ORDER BY id DESC LIMIT $${idx}`,
+          qParams
+        );
+        const rows = rowsRes.rows || [];
+        if (rows.length === 0) break;
+
+        let chunk = '';
+        for (const r of rows) {
+          chunk += [
+            sanitizeCsvCell(r.id),
+            sanitizeCsvCell(r.ts ? new Date(r.ts).toISOString() : ''),
+            sanitizeCsvCell(r.machine || ''),
+            sanitizeCsvCell(r.aggregator_name || ''),
+            sanitizeCsvCell(r.severity || ''),
+            sanitizeCsvCell(r.category || ''),
+            sanitizeCsvCell(r.tag || ''),
+            sanitizeCsvCell(r.message || '')
+          ].map(v => `"${v}"`).join(',') + '\n';
+        }
+        res.write(chunk);
+        lastId = rows[rows.length - 1].id;
+        if (rows.length < CHUNK_SIZE) break;
+      }
+    }
+
+    res.end();
+  } catch (err) {
+    console.error('[CSV Export Error]', err.message);
+    if (!res.headersSent) {
+      res.status(500).json({ error: 'Failed to export CSV report' });
+    } else {
+      res.end();
+    }
+  }
+};
+
 module.exports = {
   generateReport,
   generateBaseline,
-  generateFirewallReport
+  generateFirewallReport,
+  exportReportCsv
 };

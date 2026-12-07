@@ -211,6 +211,15 @@ async function getTenantPool(tenantId) {
         ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_at TIMESTAMP;
         ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_count INTEGER DEFAULT 0;
         ALTER TABLE settings ADD COLUMN IF NOT EXISTS threat_intel_config TEXT DEFAULT '{}';
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS logdesc TEXT DEFAULT '';
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS cfgobj VARCHAR(255) DEFAULT '';
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS policy VARCHAR(100) DEFAULT '';
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS proto VARCHAR(30) DEFAULT '';
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS service VARCHAR(100) DEFAULT '';
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS src_port INTEGER DEFAULT 0;
+        ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS dst_port INTEGER DEFAULT 0;
+        ALTER TABLE incidents ADD COLUMN IF NOT EXISTS aggregator_name VARCHAR(255) DEFAULT 'direct';
+        ALTER TABLE incidents ADD COLUMN IF NOT EXISTS severity VARCHAR(50) DEFAULT 'MEDIUM';
         CREATE TABLE IF NOT EXISTS threat_intel_whitelist (
           id BIGSERIAL PRIMARY KEY,
           ioc_type VARCHAR(20) NOT NULL,

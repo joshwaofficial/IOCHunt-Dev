@@ -821,7 +821,16 @@ const getNetworkTopology = async (req, res) => {
         net.from_machine = net.machine;
         net.to_ip = net.remote_ip;
 
-        if (t.includes('LATERAL') || (net.remote_ip && (net.remote_ip.startsWith('10.') || net.remote_ip.startsWith('192.168.') || net.remote_ip.startsWith('172.')))) {
+        const isPrivateIp = (ip) => {
+          if (!ip) return false;
+          if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
+          if (ip.startsWith('172.')) {
+            const secondOctet = parseInt(ip.split('.')[1], 10);
+            return secondOctet >= 16 && secondOctet <= 31;
+          }
+          return false;
+        };
+        if (t.includes('LATERAL') || isPrivateIp(net.remote_ip)) {
           net.source = net.machine;
           net.target = net.remote_ip;
           lateral.push(net);

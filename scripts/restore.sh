@@ -47,7 +47,7 @@ fi
 
 # Stop application services (keep DB running)
 echo -e "${YELLOW}[1/4] Stopping application services...${NC}"
-docker compose stop central-backend aggregator-backend nginx
+docker compose stop app nginx
 echo -e "${GREEN}   Services stopped${NC}"
 
 # Restore database

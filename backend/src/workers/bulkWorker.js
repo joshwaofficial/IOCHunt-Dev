@@ -83,12 +83,11 @@ async function initGroups() {
 async function processBatch(streamKey, messages) {
   if (!messages || messages.length === 0) return;
 
-  // Group messages by tenant_id
+  // Group messages by tenant_id and track ackable message IDs per tenant
   const tenantGroups = {};
-  const messageIds = [];
+  const ackedMessageIds = [];
 
   for (const [msgId, fields] of messages) {
-    messageIds.push(msgId);
     let tenantId = null;
     let payloadStr = null;
 
@@ -97,13 +96,17 @@ async function processBatch(streamKey, messages) {
       if (fields[i] === 'payload') payloadStr = fields[i + 1];
     }
 
-    if (!tenantId || !payloadStr) continue;
+    if (!tenantId || !payloadStr) {
+      ackedMessageIds.push(msgId);
+      continue;
+    }
 
     try {
       const payload = JSON.parse(payloadStr);
       if (!tenantGroups[tenantId]) {
-        tenantGroups[tenantId] = { events: [], fw_events: [], machines: [] };
+        tenantGroups[tenantId] = { events: [], fw_events: [], machines: [], msgIds: [] };
       }
+      tenantGroups[tenantId].msgIds.push(msgId);
       
       // Determine event type based on payload fields
       if (payload.src_ip && payload.action) {
@@ -115,6 +118,7 @@ async function processBatch(streamKey, messages) {
       }
     } catch (e) {
       console.error(`[BulkWorker] Error parsing payload for msg ${msgId}:`, e.message);
+      ackedMessageIds.push(msgId);
     }
   }
 
@@ -324,6 +328,9 @@ async function processBatch(streamKey, messages) {
       }
 
       await client.query('COMMIT');
+      if (Array.isArray(data.msgIds)) {
+        ackedMessageIds.push(...data.msgIds);
+      }
 
       // Buffer critical severity logs for SOC email notification background worker
       const criticalEvents = data.events.filter(e => String(e.severity).toLowerCase() === 'critical');
@@ -356,9 +363,9 @@ async function processBatch(streamKey, messages) {
     }
   }
 
-  // Acknowledge processed messages
-  if (messageIds.length > 0) {
-    await redis.xack(streamKey, CONSUMER_GROUP, ...messageIds);
+  // Acknowledge ONLY successfully committed (or unparseable) messages so failed batches are never lost
+  if (ackedMessageIds.length > 0) {
+    await redis.xack(streamKey, CONSUMER_GROUP, ...ackedMessageIds);
   }
 }
 

@@ -243,8 +243,8 @@ function getSimulatedReportData(period = 'daily', includeFw = false) {
           threatLevel: (sevMap.critical > 0 || sevMap.high > 100) ? 'HIGH' : 'NORMAL',
           tlColor: '#f97316',
           postureScore: 78,
-          narrative: `Across the 30-day enterprise auditing period, IOCHunt monitored 4 endpoints (GIRI, DEFSECONE-PC01, LOQ, JOSHWA) and processed ${(ev.total || 11529).toLocaleString()} real security events. ${(sevMap.critical || 1575).toLocaleString()} Critical threats and ${(sevMap.high || 124).toLocaleString()} High alerts were investigated. Fleet availability maintained a 100% continuous heartbeat baseline.`,
-          totalEvents: ev.total || 11529,
+          narrative: `Across the 30-day enterprise auditing period, IOCHunt monitored 4 endpoints (GIRI, DEFSECONE-PC01, LOQ, JOSHWA) and processed ${(11529).toLocaleString()} real security events. ${(sevMap.critical || 1575).toLocaleString()} Critical threats and ${(sevMap.high || 124).toLocaleString()} High alerts were investigated. Fleet availability maintained a 100% continuous heartbeat baseline.`,
+          totalEvents: 11529,
           critCount: sevMap.critical || 1575,
           highCount: sevMap.high || 124,
           medCount: sevMap.medium || 2828,
@@ -1174,7 +1174,7 @@ async function buildReportDataAndPdf(options, queryFn = null) {
       let evidenceMsg = '';
       try {
         const evRes = await q(
-          `SELECT e.message, e.tag, e.ts, e.data
+          `SELECT e.message, e.tag, e.ts
            FROM events e
            JOIN incident_events ie ON e.id = ie.event_id
            WHERE ie.incident_id = $1
@@ -1299,13 +1299,15 @@ async function buildReportDataAndPdf(options, queryFn = null) {
     adAudit.goldenCert = parseInt(row.golden_cert || 0, 10);
     adAudit.totalAd = parseInt(row.total_ad || 0, 10);
 
-    // Top targeted identity accounts
+    // Top targeted identity accounts (parsed from event message)
     const topUsersRes = await q(
-      `SELECT "user", COUNT(*) as count 
-       FROM events ${evWhere} 
-       AND "user" IS NOT NULL AND "user" != '' AND "user" NOT IN ('system', 'SYSTEM', 'LOCAL SERVICE', 'NETWORK SERVICE')
-       GROUP BY "user" 
-       ORDER BY count DESC 
+      `SELECT usr AS "user", COUNT(*) as count FROM (
+         SELECT SUBSTRING(message FROM 'User[:= ]+[''"]?([^''" |]+)') AS usr
+         FROM events ${evWhere}
+       ) sub
+       WHERE usr IS NOT NULL AND usr != '' AND usr NOT IN ('system', 'SYSTEM', 'LOCAL', 'NETWORK')
+       GROUP BY usr
+       ORDER BY count DESC
        LIMIT 5`,
       evParams
     );
@@ -1397,9 +1399,12 @@ async function buildReportDataAndPdf(options, queryFn = null) {
       if (firewall.topSourceIps.length === 0) {
         try {
           const evSrcRes = await q(
-            `SELECT src_ip, COUNT(*) as count
-             FROM events ${evWhere} AND src_ip IS NOT NULL AND src_ip != ''
-             GROUP BY src_ip
+            `SELECT ip AS src_ip, COUNT(*) as count FROM (
+               SELECT SUBSTRING(message FROM '([0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3}\\.[0-9]{1,3})') AS ip
+               FROM events ${evWhere}
+             ) sub
+             WHERE ip IS NOT NULL AND ip != ''
+             GROUP BY ip
              ORDER BY count DESC
              LIMIT 5`,
             evParams
@@ -1432,7 +1437,7 @@ async function buildReportDataAndPdf(options, queryFn = null) {
 
     // Recent USB/DLP entries
     const recentUsbRes = await q(
-      `SELECT id, ts, machine, tag, message, data, severity
+      `SELECT id, ts, machine, tag, message, severity
        FROM events ${evWhere}
        AND (category IN ('USB', 'DLP') OR tag ILIKE '%USB%' OR tag ILIKE '%DLP%')
        ORDER BY ts DESC

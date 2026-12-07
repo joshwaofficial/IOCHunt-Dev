@@ -445,6 +445,11 @@ exports.getSecurityAlerts = async (req, res) => {
         else { alertType = 'Config Changed'; }
         counts.configChange++;
       }
+      else if (rawLow.includes('brute') || rawLow.includes('lockout') ||
+        rawLow.includes('too many failed') || rawLow.includes('max_retry')) {
+        alertType = 'Brute Force Attack';
+        counts.bruteForce++;
+      }
       else if (rawLow.includes('user-add') || (cfgpath.includes('user') && action === 'Add')) { alertType = 'User Added'; counts.configChange++; }
       else if (rawLow.includes('user-delete') || (cfgpath.includes('user') && action === 'Delete')) { alertType = 'User Deleted'; counts.configChange++; }
       else if (rawLow.includes('user-passwd')) { alertType = 'Password Changed'; counts.configChange++; }

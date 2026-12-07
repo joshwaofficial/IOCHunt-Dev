@@ -296,7 +296,17 @@ setInterval(async () => {
   try {
     await purgeIdleSessions();
     const now = Math.floor(Date.now() / 1000);
-    await db.query('DELETE FROM mfa_pending WHERE expires_at < $1', [now]);
+    await db.query('DELETE FROM mfa_pending WHERE expires_at < $1', [now]).catch(() => {});
+    try {
+      const tenantDbManager = require('./config/tenantDbManager');
+      const tRes = await db.query("SELECT tenant_id FROM tenants WHERE status = 'active'");
+      for (const t of (tRes.rows || [])) {
+        try {
+          const tPool = await tenantDbManager.getTenantPool(t.tenant_id);
+          await tPool.query('DELETE FROM mfa_pending WHERE expires_at < $1', [now]).catch(() => {});
+        } catch (_) {}
+      }
+    } catch (_) {}
   } catch (e) {
     console.error('[Session Reaper Error]', e.message);
   }

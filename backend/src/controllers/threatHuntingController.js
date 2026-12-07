@@ -496,6 +496,7 @@ exports.getMatches = async (req, res) => {
       const evTotal = parseInt(evCountRes.rows[0]?.total, 10) || 0;
       total = fwTotal + evTotal;
 
+      const windowSize = Math.min(5000, offset + limitNum);
       const [fwDataRes, evDataRes] = await Promise.all([
         qTenant(`
           SELECT 
@@ -539,8 +540,8 @@ exports.getMatches = async (req, res) => {
           FROM fw_events
           WHERE ${fwConds.join(' AND ')}
           ORDER BY ts DESC
-          LIMIT $${fwIdx++} OFFSET $${fwIdx++}
-        `, [...fwParams, limitNum, offset]).catch(e => { console.warn('[ThreatHunting] fw_events query err:', e.message); return { rows: [] }; }),
+          LIMIT $${fwIdx++}
+        `, [...fwParams, windowSize]).catch(e => { console.warn('[ThreatHunting] fw_events query err:', e.message); return { rows: [] }; }),
         qTenant(`
           SELECT 
             id, 'endpoint' AS source_type, ts, aggregator_name,
@@ -560,13 +561,13 @@ exports.getMatches = async (req, res) => {
           FROM events
           WHERE ${evConds.join(' AND ')}
           ORDER BY ts DESC
-          LIMIT $${evIdx++} OFFSET $${evIdx++}
-        `, [...evParams, limitNum, offset]).catch(e => { console.warn('[ThreatHunting] events query err:', e.message); return { rows: [] }; })
+          LIMIT $${evIdx++}
+        `, [...evParams, windowSize]).catch(e => { console.warn('[ThreatHunting] events query err:', e.message); return { rows: [] }; })
       ]);
 
       const combined = [...(fwDataRes.rows || []), ...(evDataRes.rows || [])];
       combined.sort((a, b) => new Date(b.ts || 0) - new Date(a.ts || 0));
-      allMatches = combined.slice(0, limitNum);
+      allMatches = combined.slice(offset, offset + limitNum);
     }
 
     // Enrich all matches with threat intelligence metadata (malware_family, source_feed, confidence)

@@ -236,6 +236,32 @@ export default function Reports() {
     }
   };
 
+  const exportAllCsv = (type = 'events') => {
+    const params = new URLSearchParams({ type });
+    if (type === 'firewall') {
+      if (fwRange === 'custom' && fwFromDate && fwToDate) {
+        params.set('from_date', fwFromDate);
+        params.set('to_date', fwToDate);
+      } else {
+        params.set('duration', fwRange || '24');
+      }
+      if (fwDevice) params.set('machine', fwDevice);
+      if (fwAggregator && fwAggregator !== 'All Aggregators') params.set('aggregator', fwAggregator);
+      if (fwSeverity) params.set('severity', fwSeverity);
+    } else {
+      if (duration === 'custom' && customFrom && customTo) {
+        params.set('from_date', customFrom);
+        params.set('to_date', customTo);
+      } else {
+        params.set('duration', duration || '24');
+      }
+      if (machine) params.set('machine', machine);
+      if (aggregator && aggregator !== 'All Aggregators') params.set('aggregator', aggregator);
+      if (severity && severity.length === 1) params.set('severity', severity[0]);
+    }
+    window.open(`/api/reports/export-csv?${params.toString()}`, '_blank');
+  };
+
   const exportFwJson = () => {
     if (!fwReportData) return;
     const blob = new Blob([JSON.stringify(fwReportData, null, 2)], { type: 'application/json' });
@@ -2891,6 +2917,9 @@ export default function Reports() {
               <button className="ctl" style={{ flex: 1, padding: '8px 12px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', fontWeight: 600, color: '#f97316', background: 'var(--surface2)', border: '1px solid rgba(249,115,22,.4)', borderRadius: '6px', cursor: !reportData ? 'not-allowed' : 'pointer', opacity: !reportData ? 0.4 : 1, whiteSpace: 'nowrap' }} onClick={exportPdf} disabled={!reportData}>
                 PDF
               </button>
+              <button className="ctl" style={{ flex: 1, padding: '8px 12px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '6px', fontWeight: 600, color: '#22c55e', background: 'var(--surface2)', border: '1px solid rgba(34,197,94,.4)', borderRadius: '6px', cursor: !reportData ? 'not-allowed' : 'pointer', opacity: !reportData ? 0.4 : 1, whiteSpace: 'nowrap' }} onClick={() => exportAllCsv('events')} disabled={!reportData} title="Stream all matching logs to CSV">
+                CSV
+              </button>
             </div>
           </div>
         </div>
@@ -3055,6 +3084,9 @@ export default function Reports() {
               </button>
               <button className="ctl" style={{ flex: 1, padding: '7px 10px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '5px', fontWeight: 600, color: '#06b6d4', background: 'var(--surface2)', border: '1px solid rgba(6,182,212,.4)', borderRadius: '6px', cursor: !fwReportData ? 'not-allowed' : 'pointer', opacity: !fwReportData ? 0.4 : 1, fontSize: '11px' }} onClick={exportFwPdf} disabled={!fwReportData}>
                 PDF
+              </button>
+              <button className="ctl" style={{ flex: 1, padding: '7px 10px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '5px', fontWeight: 600, color: '#22c55e', background: 'var(--surface2)', border: '1px solid rgba(34,197,94,.4)', borderRadius: '6px', cursor: !fwReportData ? 'not-allowed' : 'pointer', opacity: !fwReportData ? 0.4 : 1, fontSize: '11px' }} onClick={() => exportAllCsv('firewall')} disabled={!fwReportData} title="Stream all matching firewall logs to CSV">
+                CSV
               </button>
             </div>
           </div>
