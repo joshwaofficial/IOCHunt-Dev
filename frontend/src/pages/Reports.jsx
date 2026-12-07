@@ -1976,11 +1976,12 @@ export default function Reports() {
 
     // Filter alerts by tab and search
     let filteredAlerts = alerts.filter(a => {
-      if (alertTab === 'loginFailed' && !a.alertType.includes('Failed')) return false;
-      if (alertTab === 'configChange' && !a.alertType.includes('Config') && !a.alertType.includes('Policy') && !a.alertType.includes('User') && !a.alertType.includes('Password')) return false;
-      if (alertTab === 'adminLogin' && !a.alertType.includes('Admin Login')) return false;
-      if (alertTab === 'mfa' && !a.alertType.includes('MFA')) return false;
-      if (alertTab === 'bruteForce' && !a.alertType.includes('Brute')) return false;
+      const alertType = a.alertType || '';
+      if (alertTab === 'loginFailed' && !alertType.includes('Failed')) return false;
+      if (alertTab === 'configChange' && !alertType.includes('Config') && !alertType.includes('Policy') && !alertType.includes('User') && !alertType.includes('Password')) return false;
+      if (alertTab === 'adminLogin' && !alertType.includes('Admin Login')) return false;
+      if (alertTab === 'mfa' && !alertType.includes('MFA')) return false;
+      if (alertTab === 'bruteForce' && !alertType.includes('Brute')) return false;
 
       if (alertSearch.trim()) {
         const terms = alertSearch.toLowerCase().split(",").map(t => t.trim()).filter(Boolean);
@@ -2318,9 +2319,10 @@ export default function Reports() {
                   </tr>
                 ) : (
                   pagedAlerts.map((a, idx) => {
-                    const isFailed = a.alertType.includes('Failed') || a.alertType.includes('Deleted');
-                    const isAdded = a.alertType.includes('Added');
-                    const badgeColor = isFailed ? '#ef4444' : isAdded ? '#3b82f6' : a.alertType.includes('Admin') ? '#a855f7' : '#f97316';
+                    const alertType = a.alertType || '';
+                    const isFailed = alertType.includes('Failed') || alertType.includes('Deleted');
+                    const isAdded = alertType.includes('Added');
+                    const badgeColor = isFailed ? '#ef4444' : isAdded ? '#3b82f6' : alertType.includes('Admin') ? '#a855f7' : '#f97316';
                     const sevClass = a.severity === 'critical' ? 'sev-critical' : a.severity === 'high' ? 'sev-high' : a.severity === 'medium' ? 'sev-medium' : 'sev-low';
                     return (
                       <tr 

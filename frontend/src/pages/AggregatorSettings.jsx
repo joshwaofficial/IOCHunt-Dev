@@ -13,7 +13,7 @@ export default function AggregatorSettings() {
   const [pairingCode, setPairingCode] = useState('');
   const [isPairing, setIsPairing] = useState(false);
   const [sources, setSources] = useState([]);
-  const [newSource, setNewSource] = useState({ name: '', type: 'syslog', path: '', port: 5514 });
+  const [newSource, setNewSource] = useState({ name: '', log_path: '', source_timezone: 'UTC' });
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   useEffect(() => {
@@ -39,7 +39,7 @@ export default function AggregatorSettings() {
   const fetchSources = async () => {
     try {
       const res = await axios.get('/api/fw-sources');
-      setSources(res.data.sources || []);
+      setSources(Array.isArray(res.data) ? res.data : (res.data?.sources || []));
     } catch (e) {
       console.error(e);
     }
@@ -80,10 +80,10 @@ export default function AggregatorSettings() {
     try {
       await axios.post('/api/fw-sources', newSource);
       toast.success('Source added');
-      setNewSource({ name: '', type: 'syslog', path: '', port: 5514 });
+      setNewSource({ name: '', log_path: '', source_timezone: 'UTC' });
       fetchSources();
     } catch (err) {
-      toast.error('Failed to add source');
+      toast.error(err.response?.data?.error || 'Failed to add source');
     }
   };
 
@@ -206,11 +206,11 @@ export default function AggregatorSettings() {
                   <strong>URL:</strong> {settings.central_server_url}
                 </div>
                 <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
-                  <strong>Last Sync:</strong> {settings.last_sync_at ? new Date(settings.last_sync_at).toLocaleString() : 'Pending'}
+                  <strong>Last Sync:</strong> {(stats?.last_sync || settings.last_sync_at) ? new Date(stats?.last_sync || settings.last_sync_at).toLocaleString() : 'Pending'}
                 </div>
                 {stats && (
                   <div style={{ fontSize: '12px', color: 'var(--muted)', marginTop: '4px' }}>
-                    <strong>Queued Events:</strong> {stats.unsynced_events || 0}
+                    <strong>Forwarded Events:</strong> {stats.events_forwarded ?? stats.unsynced_events ?? 0}
                   </div>
                 )}
               </div>

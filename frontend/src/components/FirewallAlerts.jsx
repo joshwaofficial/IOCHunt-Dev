@@ -421,8 +421,9 @@ export default function FirewallAlerts({ range: parentRange, from, to, device, s
                 </thead>
                 <tbody>
                   {pagedEvents.map((e, i) => {
-                    const alertColor = e.alertType.includes('Failed') || e.alertType.includes('Deleted') || e.alertType.includes('Suspicious') ? '#ef4444' : 
-                                       e.alertType.includes('Added') || e.alertType.includes('Enabled') ? '#3b82f6' : '#f97316';
+                    const alertType = e.alertType || '';
+                    const alertColor = alertType.includes('Failed') || alertType.includes('Deleted') || alertType.includes('Suspicious') ? '#ef4444' : 
+                                       alertType.includes('Added') || alertType.includes('Enabled') ? '#3b82f6' : '#f97316';
                     const sevClass  = e.severity === 'critical' ? 'sev-critical'
                                     : e.severity === 'high'     ? 'sev-high'
                                     : e.severity === 'medium'   ? 'sev-medium'

@@ -9,7 +9,6 @@ export default function NewIncidentModal({ onClose, onCreated, prefillChain }) {
   const { user } = useAuth();
   const { isCentral, isAggregator } = useInstance();
   const isAgg = !isCentral() || isAggregator() || Boolean(user?.aggregator_name) || user?.role?.toUpperCase() === 'AGGREGATOR_ADMIN';
-  if (isAgg) return null;
 
   const { range, machine } = useFilter();
   const [activeTab, setActiveTab] = useState(prefillChain ? 'manual' : 'manual');
@@ -113,6 +112,8 @@ export default function NewIncidentModal({ onClose, onCreated, prefillChain }) {
       setIsSubmitting(false);
     }
   };
+
+  if (isAgg) return null;
 
   return (
     <div className="modal-overlay" style={{ alignItems: 'flex-start', paddingTop: '10vh' }}>

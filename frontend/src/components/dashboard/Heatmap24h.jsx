@@ -26,8 +26,12 @@ const Heatmap24h = ({ data }) => {
     const hourly = data.hourly || [];
     const allH = Array(24).fill(0);
     hourly.forEach(r => {
-      const h = r.hour ? new Date(r.hour).getHours() : parseInt(r.hour.slice(11, 13), 10);
-      allH[h] = (allH[h] || 0) + parseInt(r.n, 10);
+      if (!r || !r.hour) return;
+      const d = new Date(r.hour);
+      const h = !isNaN(d.getTime()) ? d.getUTCHours() : parseInt(String(r.hour).slice(11, 13), 10);
+      if (!isNaN(h) && h >= 0 && h < 24) {
+        allH[h] = (allH[h] || 0) + (parseInt(r.n, 10) || 0);
+      }
     });
     
     const labels = [];

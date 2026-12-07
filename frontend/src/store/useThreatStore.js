@@ -6,6 +6,7 @@ import { queryClient } from '../App';
 let sseSource = null;
 let eventBuffer = [];
 let uiUpdateTimeout = null;
+let reconnectTimeout = null;
 
 export const useThreatStore = create((set, get) => ({
   events: [],
@@ -13,6 +14,10 @@ export const useThreatStore = create((set, get) => ({
   
   // Connect to SSE stream
   connectSSE: (machine = '', range = 168, aggregator = '') => {
+    if (reconnectTimeout) {
+      clearTimeout(reconnectTimeout);
+      reconnectTimeout = null;
+    }
     // Prevent duplicate connections
     if (sseSource) {
       sseSource.close();
@@ -96,12 +101,24 @@ export const useThreatStore = create((set, get) => ({
         sseSource = null;
       }
       
-      // Auto-reconnect after 5 seconds
-      setTimeout(() => get().connectSSE(machine, range), 5000);
+      // Auto-reconnect after 5 seconds preserving aggregator filter
+      if (reconnectTimeout) clearTimeout(reconnectTimeout);
+      reconnectTimeout = setTimeout(() => {
+        reconnectTimeout = null;
+        get().connectSSE(machine, range, aggregator);
+      }, 5000);
     };
   },
 
   disconnectSSE: () => {
+    if (reconnectTimeout) {
+      clearTimeout(reconnectTimeout);
+      reconnectTimeout = null;
+    }
+    if (uiUpdateTimeout) {
+      clearTimeout(uiUpdateTimeout);
+      uiUpdateTimeout = null;
+    }
     if (sseSource) {
       sseSource.close();
       sseSource = null;

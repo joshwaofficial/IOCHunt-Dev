@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, Navigate } from "react-router-dom";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import axios from "axios";
 import { formatDistanceToNow } from "date-fns";
@@ -41,10 +41,6 @@ export default function Incidents() {
   const { machine } = useFilter();
   const { isCentral, isAggregator, loading: instanceLoading } = useInstance();
   const isAgg = !isCentral() || isAggregator() || Boolean(user?.aggregator_name) || user?.role?.toUpperCase() === 'AGGREGATOR_ADMIN';
-
-  if (!instanceLoading && isAgg) {
-    return <Navigate to="/dashboard" replace />;
-  }
 
   // Check for navigation state indicating we should open the modal
   React.useEffect(() => {
@@ -92,6 +88,10 @@ export default function Incidents() {
   const handleRowClick = (id) => {
     navigate(`/incidents/${id}`);
   };
+
+  if (!instanceLoading && isAgg) {
+    return <Navigate to="/dashboard" replace />;
+  }
 
   return (
     <div style={{ width: '100%', paddingBottom: '40px', position: 'relative' }}>

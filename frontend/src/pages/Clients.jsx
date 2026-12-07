@@ -123,7 +123,7 @@ export default function Clients() {
     if (machine && c.id !== machine && c.label !== machine) return false;
     if (searchTerm) {
       const term = searchTerm.toLowerCase();
-      if (!c.label.toLowerCase().includes(term) && !(c.ip || '').toLowerCase().includes(term)) return false;
+      if (!(c.label || '').toLowerCase().includes(term) && !(c.ip || '').toLowerCase().includes(term)) return false;
     }
     if (statusFilter !== 'all' && (c.status || '').toLowerCase() !== statusFilter) return false;
     if (riskFilter !== 'all' && (c.riskLabel || '').toLowerCase() !== riskFilter) return false;
