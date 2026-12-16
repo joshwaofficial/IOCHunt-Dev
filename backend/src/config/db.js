@@ -434,7 +434,6 @@ function getTableSchemaSQL() {
     );
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_hash ON agent_keys (key_hash);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_pending_hash ON agent_keys (pending_key_hash) WHERE pending_key_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_agent_keys_tenant_status ON agent_keys (tenant_id, status);
     CREATE INDEX IF NOT EXISTS idx_agent_keys_bound_machine ON agent_keys (tenant_id, bound_machine);
 
@@ -586,7 +585,6 @@ const initDB = async (retries = 10, delay = 3000) => {
             last_rotated_at BIGINT DEFAULT NULL
           );
           CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_hash ON agent_keys (key_hash);
-          CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_pending_hash ON agent_keys (pending_key_hash) WHERE pending_key_hash IS NOT NULL;
           CREATE INDEX IF NOT EXISTS idx_agent_keys_tenant_status ON agent_keys (tenant_id, status);
           CREATE INDEX IF NOT EXISTS idx_agent_keys_bound_machine ON agent_keys (tenant_id, bound_machine);
         `);
@@ -623,6 +621,11 @@ const initDB = async (retries = 10, delay = 3000) => {
                 ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'soc_shift_8h';
                 ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_lifetime_hours INTEGER DEFAULT 8;
                 ALTER TABLE settings ADD COLUMN IF NOT EXISTS idle_timeout_mins INTEGER DEFAULT 0;
+                ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_hash VARCHAR(64) DEFAULT NULL;
+                ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_prefix VARCHAR(16) DEFAULT NULL;
+                ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_expires_at BIGINT DEFAULT NULL;
+                ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS last_rotated_at BIGINT DEFAULT NULL;
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_pending_hash ON agent_keys (pending_key_hash) WHERE pending_key_hash IS NOT NULL;
                 ALTER TABLE fw_events ALTER COLUMN src_country TYPE VARCHAR(100);
                 ALTER TABLE fw_events ALTER COLUMN dst_country TYPE VARCHAR(100);
                 ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS sent_bytes BIGINT DEFAULT 0;
