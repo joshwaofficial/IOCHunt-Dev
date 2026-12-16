@@ -8,8 +8,8 @@ const { isRoleAboveOrEqual } = require('../config/roles');
 const appMode = require('../config/appMode');
 const { logSecurityEvent, EVENTS, SEVERITY } = require('../utils/securityLogger');
 const { getCandidateCookieNames } = require('../utils/cookieHelper');
-const { verifyPassword, decryptText } = require('../utils/cryptoHelper');
 const { verifyTOTP } = require('../utils/totpHelper');
+const { decryptText } = require('../utils/cryptoHelper');
 const tenantDbManager = require('../config/tenantDbManager');
 
 const STEP_UP_MFA_TTL_SECONDS = 600; // 10-minute sudo window
@@ -416,26 +416,30 @@ async function getSessionUser(session) {
 }
 
 /**
- * Verify a step-up MFA credential (TOTP when MFA is enabled, password fallback otherwise).
+ * Verify a step-up MFA credential (requires TOTP MFA to be enabled on the user's account).
  */
 async function verifyStepUpCredential(req, credential) {
   const user = await getSessionUser(req.session);
   if (!user) return { ok: false, mfaEnabled: false, error: 'User account not found' };
 
   const mfaEnabled = Boolean(user.mfa_enabled && user.mfa_secret);
+  if (!mfaEnabled) {
+    return {
+      ok: false,
+      mfaEnabled: false,
+      notEnrolled: true,
+      error: 'Two-Factor Authentication (MFA) must be enabled on your account before performing Agent Key actions.'
+    };
+  }
+
   if (!credential || typeof credential !== 'string' || !credential.trim()) {
-    return { ok: false, mfaEnabled, missing: true };
+    return { ok: false, mfaEnabled: true, missing: true };
   }
 
   const clean = credential.trim();
-  if (mfaEnabled) {
-    const plainSecret = user.mfa_secret.startsWith('v1:') ? decryptText(user.mfa_secret) : user.mfa_secret;
-    const valid = verifyTOTP(plainSecret, clean);
-    return { ok: valid, mfaEnabled: true, error: valid ? null : 'Invalid MFA verification code' };
-  }
-
-  const valid = await verifyPassword(clean, user.password_hash, user.salt);
-  return { ok: valid, mfaEnabled: false, error: valid ? null : 'Invalid account password' };
+  const plainSecret = user.mfa_secret.startsWith('v1:') ? decryptText(user.mfa_secret) : user.mfa_secret;
+  const valid = verifyTOTP(plainSecret, clean);
+  return { ok: valid, mfaEnabled: true, error: valid ? null : 'Invalid MFA verification code' };
 }
 
 /**
@@ -461,6 +465,14 @@ function requireStepUpMfa({ alwaysPrompt = false } = {}) {
       const check = await verifyStepUpCredential(req, credential);
 
       if (!check.ok) {
+        if (check.notEnrolled) {
+          return res.status(403).json({
+            error: check.error,
+            code: 'MFA_NOT_ENABLED',
+            mfaEnabled: false,
+            alwaysPrompt
+          });
+        }
         if (!check.missing) {
           logSecurityEvent({
             event: EVENTS.AUTH_MFA_FAILED,
@@ -472,11 +484,9 @@ function requireStepUpMfa({ alwaysPrompt = false } = {}) {
           });
         }
         return res.status(403).json({
-          error: check.missing
-            ? (check.mfaEnabled ? 'Step-up MFA verification required' : 'Password confirmation required')
-            : check.error,
+          error: check.missing ? 'Step-up MFA verification required' : check.error,
           code: 'STEP_UP_MFA_REQUIRED',
-          mfaEnabled: check.mfaEnabled,
+          mfaEnabled: true,
           alwaysPrompt
         });
       }

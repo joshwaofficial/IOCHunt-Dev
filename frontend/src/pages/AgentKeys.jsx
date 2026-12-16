@@ -121,8 +121,12 @@ export default function AgentKeys() {
       toast.error('Please enter a count between 1 and 1000');
       return;
     }
+    if (!mfaEnabled) {
+      toast.error('Please enable Two-Factor Authentication (MFA) first');
+      return;
+    }
     if (!generateMfaCode.trim()) {
-      toast.error(mfaEnabled ? 'Please enter your 6-digit MFA code' : 'Please enter your account password');
+      toast.error('Please enter your 6-digit MFA code');
       return;
     }
 
@@ -318,8 +322,12 @@ export default function AgentKeys() {
     if (!actionTarget) return;
     const { type, key, isBulk, ids, count } = actionTarget;
 
+    if (isBulk && !mfaEnabled) {
+      toast.error('Please enable Two-Factor Authentication (MFA) first');
+      return;
+    }
     if (isBulk && !bulkMfaCode.trim()) {
-      toast.error(mfaEnabled ? 'Please enter your 6-digit MFA code' : 'Please enter your account password');
+      toast.error('Please enter your 6-digit MFA code');
       return;
     }
 
@@ -381,7 +389,7 @@ export default function AgentKeys() {
       }
     } catch (err) {
       const errData = err.response?.data;
-      if (!isBulk && err.response?.status === 403 && errData?.code === 'STEP_UP_MFA_REQUIRED') {
+      if (!isBulk && err.response?.status === 403 && (errData?.code === 'STEP_UP_MFA_REQUIRED' || errData?.code === 'MFA_NOT_ENABLED')) {
         setMfaEnabled(Boolean(errData.mfaEnabled));
         setStepUpInput('');
         setStepUpPrompt({
@@ -546,6 +554,49 @@ export default function AgentKeys() {
           </div>
         )}
       </div>
+
+      {/* ── MFA Not Enabled Warning Banner ── */}
+      {isAdmin && !mfaEnabled && (
+        <div style={{
+          background: 'rgba(245, 158, 11, 0.1)',
+          border: '1px solid rgba(245, 158, 11, 0.35)',
+          borderRadius: '10px',
+          padding: '12px 16px',
+          marginBottom: '20px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          gap: '12px',
+          flexWrap: 'wrap'
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+            <span className="material-symbols-outlined" style={{ fontSize: '20px', color: '#f59e0b' }}>gpp_maybe</span>
+            <div>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: 'var(--text)' }}>
+                Two-Factor Authentication (MFA) Required
+              </div>
+              <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                Enable Authenticator App MFA on your account to generate, rotate, revoke, reset, or delete agent keys.
+              </div>
+            </div>
+          </div>
+          <a
+            href="/mfa-setup"
+            style={{
+              padding: '7px 14px',
+              borderRadius: '6px',
+              background: '#f59e0b',
+              color: '#fff',
+              fontWeight: 700,
+              fontSize: '11px',
+              textDecoration: 'none',
+              whiteSpace: 'nowrap'
+            }}
+          >
+            Enable MFA Now →
+          </a>
+        </div>
+      )}
 
       {/* ── Metric Cards (Exact match to Clients.jsx) ── */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '16px', marginBottom: '24px' }}>
@@ -1277,26 +1328,33 @@ export default function AgentKeys() {
               </div>
 
               <div style={{ marginBottom: '24px' }}>
-                <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
-                  {mfaEnabled ? 'Step-Up MFA Code (Required):' : 'Admin Password Confirmation (Required):'}
+                <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: mfaEnabled ? '#3b82f6' : '#f59e0b', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
+                  Authenticator MFA Code (Required):
                 </label>
-                <input
-                  type={mfaEnabled ? 'text' : 'password'}
-                  inputMode={mfaEnabled ? 'numeric' : undefined}
-                  placeholder={mfaEnabled ? 'Enter 6-digit authenticator code' : 'Enter your account password'}
-                  value={generateMfaCode}
-                  onChange={(e) => setGenerateMfaCode(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    background: 'var(--surface2)',
-                    border: '1px solid rgba(59, 130, 246, 0.35)',
-                    color: 'var(--text)',
-                    fontSize: '12px',
-                    fontFamily: mfaEnabled ? 'var(--mono)' : undefined
-                  }}
-                />
+                {mfaEnabled ? (
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Enter 6-digit authenticator code"
+                    value={generateMfaCode}
+                    onChange={(e) => setGenerateMfaCode(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      background: 'var(--surface2)',
+                      border: '1px solid rgba(59, 130, 246, 0.35)',
+                      color: 'var(--text)',
+                      fontSize: '12px',
+                      fontFamily: 'var(--mono)'
+                    }}
+                  />
+                ) : (
+                  <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', fontSize: '11px', color: 'var(--text)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <span>MFA is not enabled on your account.</span>
+                    <a href="/mfa-setup" style={{ color: '#f59e0b', fontWeight: 700, textDecoration: 'none', whiteSpace: 'nowrap' }}>Enable MFA →</a>
+                  </div>
+                )}
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
@@ -1317,17 +1375,17 @@ export default function AgentKeys() {
                 </button>
                 <button
                   type="button"
-                  disabled={generating}
+                  disabled={generating || !mfaEnabled}
                   onClick={handleGenerate}
                   style={{
                     padding: '8px 20px',
                     borderRadius: '6px',
-                    background: '#2563eb',
-                    color: '#fff',
-                    border: 'none',
+                    background: mfaEnabled ? '#2563eb' : 'var(--surface2)',
+                    color: mfaEnabled ? '#fff' : 'var(--muted)',
+                    border: mfaEnabled ? 'none' : '1px solid var(--border)',
                     fontWeight: 700,
                     fontSize: '12px',
-                    cursor: generating ? 'not-allowed' : 'pointer'
+                    cursor: (generating || !mfaEnabled) ? 'not-allowed' : 'pointer'
                   }}
                 >
                   {generating ? 'Generating...' : `Generate ${generateCount} Keys`}
@@ -1675,26 +1733,33 @@ export default function AgentKeys() {
 
             {actionTarget.isBulk && (
               <div style={{ marginBottom: '18px' }}>
-                <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
-                  {mfaEnabled ? 'Step-Up MFA Code (Required for Bulk):' : 'Admin Password Confirmation (Required for Bulk):'}
+                <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: mfaEnabled ? '#3b82f6' : '#f59e0b', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
+                  Authenticator MFA Code (Required for Bulk):
                 </label>
-                <input
-                  type={mfaEnabled ? 'text' : 'password'}
-                  inputMode={mfaEnabled ? 'numeric' : undefined}
-                  placeholder={mfaEnabled ? 'Enter 6-digit authenticator code' : 'Enter your account password'}
-                  value={bulkMfaCode}
-                  onChange={(e) => setBulkMfaCode(e.target.value)}
-                  style={{
-                    width: '100%',
-                    padding: '8px 12px',
-                    borderRadius: '6px',
-                    background: 'var(--surface2)',
-                    border: '1px solid rgba(59, 130, 246, 0.35)',
-                    color: 'var(--text)',
-                    fontSize: '12px',
-                    fontFamily: mfaEnabled ? 'var(--mono)' : undefined
-                  }}
-                />
+                {mfaEnabled ? (
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    placeholder="Enter 6-digit authenticator code"
+                    value={bulkMfaCode}
+                    onChange={(e) => setBulkMfaCode(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      background: 'var(--surface2)',
+                      border: '1px solid rgba(59, 130, 246, 0.35)',
+                      color: 'var(--text)',
+                      fontSize: '12px',
+                      fontFamily: 'var(--mono)'
+                    }}
+                  />
+                ) : (
+                  <div style={{ padding: '10px 12px', borderRadius: '6px', background: 'rgba(245, 158, 11, 0.1)', border: '1px solid rgba(245, 158, 11, 0.3)', fontSize: '11px', color: 'var(--text)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
+                    <span>MFA is not enabled on your account.</span>
+                    <a href="/mfa-setup" style={{ color: '#f59e0b', fontWeight: 700, textDecoration: 'none', whiteSpace: 'nowrap' }}>Enable MFA →</a>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1745,28 +1810,30 @@ export default function AgentKeys() {
             <p style={{ fontSize: '12px', color: 'var(--muted)', lineHeight: 1.5, marginBottom: '16px' }}>
               {stepUpPrompt.mfaEnabled
                 ? 'Enter your 6-digit Authenticator MFA code to unlock Sudo Mode for 10 minutes.'
-                : 'Enter your account password to unlock Sudo Mode for 10 minutes.'}
+                : 'Two-Factor Authentication (MFA) is not enabled on your account. Please enable MFA in your authenticator app before performing Agent Key actions.'}
             </p>
-            <input
-              type={stepUpPrompt.mfaEnabled ? 'text' : 'password'}
-              inputMode={stepUpPrompt.mfaEnabled ? 'numeric' : undefined}
-              autoFocus
-              placeholder={stepUpPrompt.mfaEnabled ? '000000' : 'Account password'}
-              value={stepUpInput}
-              onChange={(e) => setStepUpInput(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '10px 12px',
-                borderRadius: '8px',
-                background: 'var(--surface2)',
-                border: '1px solid rgba(59, 130, 246, 0.4)',
-                color: 'var(--text)',
-                fontSize: '14px',
-                fontFamily: stepUpPrompt.mfaEnabled ? 'var(--mono)' : undefined,
-                letterSpacing: stepUpPrompt.mfaEnabled ? '3px' : undefined,
-                marginBottom: '18px'
-              }}
-            />
+            {stepUpPrompt.mfaEnabled ? (
+              <input
+                type="text"
+                inputMode="numeric"
+                autoFocus
+                placeholder="000000"
+                value={stepUpInput}
+                onChange={(e) => setStepUpInput(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px',
+                  borderRadius: '8px',
+                  background: 'var(--surface2)',
+                  border: '1px solid rgba(59, 130, 246, 0.4)',
+                  color: 'var(--text)',
+                  fontSize: '14px',
+                  fontFamily: 'var(--mono)',
+                  letterSpacing: '3px',
+                  marginBottom: '18px'
+                }}
+              />
+            ) : null}
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
               <button
                 type="button"
@@ -1775,22 +1842,39 @@ export default function AgentKeys() {
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                disabled={stepUpVerifying || !stepUpInput.trim()}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: '6px',
-                  background: '#2563eb',
-                  color: '#fff',
-                  border: 'none',
-                  fontWeight: 700,
-                  fontSize: '12px',
-                  cursor: stepUpVerifying ? 'not-allowed' : 'pointer'
-                }}
-              >
-                {stepUpVerifying ? 'Verifying...' : 'Verify & Continue'}
-              </button>
+              {stepUpPrompt.mfaEnabled ? (
+                <button
+                  type="submit"
+                  disabled={stepUpVerifying || !stepUpInput.trim()}
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    background: '#2563eb',
+                    color: '#fff',
+                    border: 'none',
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    cursor: stepUpVerifying ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  {stepUpVerifying ? 'Verifying...' : 'Verify & Continue'}
+                </button>
+              ) : (
+                <a
+                  href="/mfa-setup"
+                  style={{
+                    padding: '8px 16px',
+                    borderRadius: '6px',
+                    background: '#f59e0b',
+                    color: '#fff',
+                    fontWeight: 700,
+                    fontSize: '12px',
+                    textDecoration: 'none'
+                  }}
+                >
+                  Enable MFA Now →
+                </a>
+              )}
             </div>
           </form>
         </div>

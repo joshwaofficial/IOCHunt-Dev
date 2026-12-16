@@ -425,7 +425,7 @@ async function verifyStepUp(req, res) {
     if (!check.ok) {
       return res.status(403).json({
         error: check.error || 'Invalid verification code',
-        code: 'STEP_UP_MFA_REQUIRED',
+        code: check.notEnrolled ? 'MFA_NOT_ENABLED' : 'STEP_UP_MFA_REQUIRED',
         mfaEnabled: check.mfaEnabled
       });
     }
