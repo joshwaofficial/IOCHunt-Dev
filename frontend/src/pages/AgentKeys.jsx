@@ -47,9 +47,39 @@ export default function AgentKeys() {
   const [emailRecipients, setEmailRecipients] = useState('');
   const [sendingEmail, setSendingEmail] = useState(false);
 
-  // Confirm modal for Revoke / Reset / Delete
-  const [actionTarget, setActionTarget] = useState(null); // { type: 'revoke'|'reset'|'delete', key: item }
+  // Confirm modal for Revoke / Reset / Delete / Rotate
+  const [actionTarget, setActionTarget] = useState(null); // { type: 'revoke'|'reset'|'delete'|'rotate'|'cancel-rotation', key: item }
   const [actionLoading, setActionLoading] = useState(false);
+
+  // Step-Up MFA ("Sudo Mode") state
+  const [mfaEnabled, setMfaEnabled] = useState(true);
+  const [stepUpSeconds, setStepUpSeconds] = useState(0);
+  const [generateMfaCode, setGenerateMfaCode] = useState('');
+  const [bulkMfaCode, setBulkMfaCode] = useState('');
+  const [stepUpPrompt, setStepUpPrompt] = useState(null); // { pendingAction: () => Promise<void>, mfaEnabled: boolean }
+  const [stepUpInput, setStepUpInput] = useState('');
+  const [stepUpVerifying, setStepUpVerifying] = useState(false);
+
+  const fetchStepUpStatus = async () => {
+    if (!isAdmin) return;
+    try {
+      const res = await axios.get('/api/agent-keys/step-up/status');
+      setMfaEnabled(Boolean(res.data.mfaEnabled));
+      setStepUpSeconds(Number(res.data.remainingSeconds) || 0);
+    } catch (_) {}
+  };
+
+  useEffect(() => {
+    fetchStepUpStatus();
+  }, [isAdmin]);
+
+  useEffect(() => {
+    if (stepUpSeconds <= 0) return undefined;
+    const timer = setInterval(() => {
+      setStepUpSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [stepUpSeconds > 0]);
 
   const fetchKeys = async () => {
     try {
@@ -84,11 +114,15 @@ export default function AgentKeys() {
     setCurrentPage(1);
   };
 
-  // Bulk Generation
+  // Bulk Generation (always requires fresh MFA)
   const handleGenerate = async () => {
     const count = parseInt(generateCount, 10);
     if (!count || count < 1 || count > 1000) {
       toast.error('Please enter a count between 1 and 1000');
+      return;
+    }
+    if (!generateMfaCode.trim()) {
+      toast.error(mfaEnabled ? 'Please enter your 6-digit MFA code' : 'Please enter your account password');
       return;
     }
 
@@ -96,10 +130,12 @@ export default function AgentKeys() {
       setGenerating(true);
       const res = await axios.post('/api/agent-keys/generate', {
         count,
-        label: generateLabel
+        label: generateLabel,
+        mfaCode: generateMfaCode.trim()
       });
 
       setShowGenerateModal(false);
+      setGenerateMfaCode('');
       setNewlyCreatedKeys(res.data.keys || []);
       setHasDownloaded(false);
       setHasEmailed(false);
@@ -268,6 +304,7 @@ export default function AgentKeys() {
       toast.error('Please select at least one key');
       return;
     }
+    setBulkMfaCode('');
     setActionTarget({
       type: action,
       isBulk: true,
@@ -281,34 +318,104 @@ export default function AgentKeys() {
     if (!actionTarget) return;
     const { type, key, isBulk, ids, count } = actionTarget;
 
+    if (isBulk && !bulkMfaCode.trim()) {
+      toast.error(mfaEnabled ? 'Please enter your 6-digit MFA code' : 'Please enter your account password');
+      return;
+    }
+
+    const runSingleAction = async () => {
+      const machineName = key.bound_machine || key.label || `Key #${key.id}`;
+      if (type === 'rotate') {
+        const res = await axios.post(`/api/agent-keys/${key.id}/rotate`);
+        setActionTarget(null);
+        setNewlyCreatedKeys([{
+          id: res.data.id,
+          key: res.data.key,
+          keyPrefix: res.data.keyPrefix,
+          label: res.data.label || machineName,
+          status: 'rotation_pending',
+          createdAt: Math.floor(Date.now() / 1000)
+        }]);
+        setHasDownloaded(false);
+        setHasEmailed(false);
+        setConfirmSaved(false);
+        setEmailRecipients('');
+        setShowRevealModal(true);
+        toast.success(`New token generated for ${machineName} (24h grace window)`);
+        fetchKeys();
+        fetchStepUpStatus();
+        return;
+      } else if (type === 'cancel-rotation') {
+        await axios.post(`/api/agent-keys/${key.id}/cancel-rotation`);
+        toast.success(`Pending rotation cancelled for ${machineName}`);
+      } else if (type === 'revoke') {
+        await axios.post(`/api/agent-keys/${key.id}/revoke`);
+        toast.success(`Key for ${machineName} revoked immediately`);
+      } else if (type === 'reset') {
+        await axios.post(`/api/agent-keys/${key.id}/reset`);
+        toast.success(`Key for ${machineName} reset to pending`);
+      } else if (type === 'delete') {
+        await axios.delete(`/api/agent-keys/${key.id}`);
+        toast.success(`Key for ${machineName} permanently deleted`);
+      }
+      setActionTarget(null);
+      fetchKeys();
+      fetchStepUpStatus();
+    };
+
     try {
       setActionLoading(true);
       if (isBulk) {
         const res = await axios.post('/api/agent-keys/bulk-action', {
           action: type,
-          keyIds: ids
+          keyIds: ids,
+          mfaCode: bulkMfaCode.trim()
         });
         toast.success(res.data.message || `Bulk ${type} completed for ${count} keys`);
         setSelectedIds(new Set());
+        setBulkMfaCode('');
+        setActionTarget(null);
+        fetchKeys();
       } else {
-        const machineName = key.bound_machine || key.label || `Key #${key.id}`;
-        if (type === 'revoke') {
-          await axios.post(`/api/agent-keys/${key.id}/revoke`);
-          toast.success(`Key for ${machineName} revoked immediately`);
-        } else if (type === 'reset') {
-          await axios.post(`/api/agent-keys/${key.id}/reset`);
-          toast.success(`Key for ${machineName} reset to pending`);
-        } else if (type === 'delete') {
-          await axios.delete(`/api/agent-keys/${key.id}`);
-          toast.success(`Key for ${machineName} permanently deleted`);
-        }
+        await runSingleAction();
       }
-      setActionTarget(null);
-      fetchKeys();
     } catch (err) {
-      toast.error(err.response?.data?.error || `Failed to ${type} key(s)`);
+      const errData = err.response?.data;
+      if (!isBulk && err.response?.status === 403 && errData?.code === 'STEP_UP_MFA_REQUIRED') {
+        setMfaEnabled(Boolean(errData.mfaEnabled));
+        setStepUpInput('');
+        setStepUpPrompt({
+          mfaEnabled: Boolean(errData.mfaEnabled),
+          retryFn: runSingleAction
+        });
+        return;
+      }
+      toast.error(errData?.error || `Failed to ${type} key(s)`);
     } finally {
       setActionLoading(false);
+    }
+  };
+
+  const handleVerifyStepUpPrompt = async (e) => {
+    e?.preventDefault();
+    if (!stepUpInput.trim() || !stepUpPrompt) return;
+    try {
+      setStepUpVerifying(true);
+      const res = await axios.post('/api/agent-keys/step-up/verify', {
+        mfaCode: stepUpInput.trim()
+      });
+      setStepUpSeconds(Number(res.data.remainingSeconds) || 600);
+      const retryFn = stepUpPrompt.retryFn;
+      setStepUpPrompt(null);
+      setStepUpInput('');
+      toast.success('Step-Up MFA verified (10-minute Sudo Mode active)');
+      if (retryFn) {
+        await retryFn();
+      }
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Verification failed');
+    } finally {
+      setStepUpVerifying(false);
     }
   };
 
@@ -372,6 +479,27 @@ export default function AgentKeys() {
 
         {isAdmin && (
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
+            {stepUpSeconds > 0 && (
+              <div
+                title="Step-Up MFA Sudo Mode is active for single-key actions"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 12px',
+                  borderRadius: '8px',
+                  background: 'rgba(34, 197, 94, 0.12)',
+                  border: '1px solid rgba(34, 197, 94, 0.3)',
+                  color: '#22c55e',
+                  fontSize: '11px',
+                  fontWeight: 700,
+                  fontFamily: 'var(--mono)'
+                }}
+              >
+                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>verified_user</span>
+                SUDO {Math.floor(stepUpSeconds / 60)}:{String(stepUpSeconds % 60).padStart(2, '0')}
+              </div>
+            )}
             <button
               onClick={handleExportTableCsv}
               disabled={keys.length === 0}
@@ -860,6 +988,11 @@ export default function AgentKeys() {
                                 }}>
                                   {k.status}
                                 </span>
+                                {k.pending_key_prefix && k.pending_key_expires_at && (
+                                  <div style={{ fontSize: '9px', color: '#3b82f6', fontFamily: 'var(--mono)', marginTop: '3px', fontWeight: 700 }}>
+                                    ROTATION PENDING ({Math.max(1, Math.ceil((k.pending_key_expires_at - Math.floor(Date.now() / 1000)) / 3600))}h left)
+                                  </div>
+                                )}
                               </td>
 
                             {/* Label / Notes */}
@@ -880,7 +1013,45 @@ export default function AgentKeys() {
                             {/* Actions */}
                             {isAdmin && (
                               <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                                <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end' }}>
+                                <div style={{ display: 'flex', gap: '6px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                                  {isActive && (
+                                    <button
+                                      onClick={() => setActionTarget({ type: 'rotate', key: k })}
+                                      style={{
+                                        background: 'rgba(59, 130, 246, 0.1)',
+                                        border: '1px solid rgba(59, 130, 246, 0.25)',
+                                        color: '#3b82f6',
+                                        padding: '3px 8px',
+                                        borderRadius: '4px',
+                                        fontSize: '10px',
+                                        fontWeight: 700,
+                                        fontFamily: 'var(--mono)',
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      NEW TOKEN
+                                    </button>
+                                  )}
+
+                                  {isActive && k.pending_key_prefix && (
+                                    <button
+                                      onClick={() => setActionTarget({ type: 'cancel-rotation', key: k })}
+                                      style={{
+                                        background: 'var(--surface2)',
+                                        border: '1px solid var(--border)',
+                                        color: 'var(--muted)',
+                                        padding: '3px 8px',
+                                        borderRadius: '4px',
+                                        fontSize: '10px',
+                                        fontWeight: 700,
+                                        fontFamily: 'var(--mono)',
+                                        cursor: 'pointer'
+                                      }}
+                                    >
+                                      CANCEL ROTATION
+                                    </button>
+                                  )}
+
                                   {isActive && (
                                     <button
                                       onClick={() => setActionTarget({ type: 'revoke', key: k })}
@@ -1084,7 +1255,7 @@ export default function AgentKeys() {
                 />
               </div>
 
-              <div style={{ marginBottom: '24px' }}>
+              <div style={{ marginBottom: '16px' }}>
                 <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: 'var(--muted)', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
                   Label / Department (Optional):
                 </label>
@@ -1101,6 +1272,29 @@ export default function AgentKeys() {
                     border: '1px solid var(--border)',
                     color: 'var(--text)',
                     fontSize: '12px'
+                  }}
+                />
+              </div>
+
+              <div style={{ marginBottom: '24px' }}>
+                <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
+                  {mfaEnabled ? 'Step-Up MFA Code (Required):' : 'Admin Password Confirmation (Required):'}
+                </label>
+                <input
+                  type={mfaEnabled ? 'text' : 'password'}
+                  inputMode={mfaEnabled ? 'numeric' : undefined}
+                  placeholder={mfaEnabled ? 'Enter 6-digit authenticator code' : 'Enter your account password'}
+                  value={generateMfaCode}
+                  onChange={(e) => setGenerateMfaCode(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--surface2)',
+                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                    color: 'var(--text)',
+                    fontSize: '12px',
+                    fontFamily: mfaEnabled ? 'var(--mono)' : undefined
                   }}
                 />
               </div>
@@ -1420,6 +1614,8 @@ export default function AgentKeys() {
                 </>
               ) : (
                 <>
+                  {actionTarget.type === 'rotate' && 'Generate New Token (Dual-Key Rotation)?'}
+                  {actionTarget.type === 'cancel-rotation' && 'Cancel Pending Key Rotation?'}
                   {actionTarget.type === 'revoke' && 'Revoke Agent Key?'}
                   {actionTarget.type === 'reset' && 'Reset Machine Binding?'}
                   {actionTarget.type === 'delete' && 'Delete Agent Key?'}
@@ -1448,6 +1644,16 @@ export default function AgentKeys() {
                 </>
               ) : (
                 <>
+                  {actionTarget.type === 'rotate' && (
+                    <>
+                      Generate a new API token for <strong>{actionTarget.key.bound_machine || actionTarget.key.label || `Key #${actionTarget.key.id}`}</strong>? The old key stays active for up to <strong>24 hours</strong> so logs are not interrupted. Once this machine uses the new token, the old key is deleted automatically.
+                    </>
+                  )}
+                  {actionTarget.type === 'cancel-rotation' && (
+                    <>
+                      Cancel the pending key rotation for <strong>{actionTarget.key.bound_machine || actionTarget.key.label || `Key #${actionTarget.key.id}`}</strong>? Only the current active key will remain valid.
+                    </>
+                  )}
                   {actionTarget.type === 'revoke' && (
                     <>
                       Are you sure you want to revoke credentials for endpoint machine <strong>{actionTarget.key.bound_machine || actionTarget.key.label || `Key #${actionTarget.key.id}`}</strong>? The machine will be blocked immediately from sending logs.
@@ -1467,6 +1673,31 @@ export default function AgentKeys() {
               )}
             </p>
 
+            {actionTarget.isBulk && (
+              <div style={{ marginBottom: '18px' }}>
+                <label style={{ display: 'block', fontSize: '10px', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)', marginBottom: '6px' }}>
+                  {mfaEnabled ? 'Step-Up MFA Code (Required for Bulk):' : 'Admin Password Confirmation (Required for Bulk):'}
+                </label>
+                <input
+                  type={mfaEnabled ? 'text' : 'password'}
+                  inputMode={mfaEnabled ? 'numeric' : undefined}
+                  placeholder={mfaEnabled ? 'Enter 6-digit authenticator code' : 'Enter your account password'}
+                  value={bulkMfaCode}
+                  onChange={(e) => setBulkMfaCode(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '8px 12px',
+                    borderRadius: '6px',
+                    background: 'var(--surface2)',
+                    border: '1px solid rgba(59, 130, 246, 0.35)',
+                    color: 'var(--text)',
+                    fontSize: '12px',
+                    fontFamily: mfaEnabled ? 'var(--mono)' : undefined
+                  }}
+                />
+              </div>
+            )}
+
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
               <button
                 type="button"
@@ -1482,7 +1713,11 @@ export default function AgentKeys() {
                 style={{
                   padding: '8px 16px',
                   borderRadius: '6px',
-                  background: actionTarget.type === 'revoke' || actionTarget.type === 'delete' ? '#ef4444' : '#f59e0b',
+                  background: actionTarget.type === 'revoke' || actionTarget.type === 'delete'
+                    ? '#ef4444'
+                    : actionTarget.type === 'rotate'
+                      ? '#3b82f6'
+                      : '#f59e0b',
                   color: '#fff',
                   border: 'none',
                   fontWeight: 700,
@@ -1494,6 +1729,70 @@ export default function AgentKeys() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* ── Modal 4: Step-Up MFA ("Sudo Mode") Prompt ── */}
+      {stepUpPrompt && (
+        <div onClick={() => setStepUpPrompt(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', zIndex: 1200, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
+          <form onSubmit={handleVerifyStepUpPrompt} onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '90%', maxWidth: '400px', padding: '24px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '10px' }}>
+              <span className="material-symbols-outlined" style={{ fontSize: '22px', color: '#3b82f6' }}>verified_user</span>
+              <h3 style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text)', margin: 0 }}>
+                Step-Up Verification Required
+              </h3>
+            </div>
+            <p style={{ fontSize: '12px', color: 'var(--muted)', lineHeight: 1.5, marginBottom: '16px' }}>
+              {stepUpPrompt.mfaEnabled
+                ? 'Enter your 6-digit Authenticator MFA code to unlock Sudo Mode for 10 minutes.'
+                : 'Enter your account password to unlock Sudo Mode for 10 minutes.'}
+            </p>
+            <input
+              type={stepUpPrompt.mfaEnabled ? 'text' : 'password'}
+              inputMode={stepUpPrompt.mfaEnabled ? 'numeric' : undefined}
+              autoFocus
+              placeholder={stepUpPrompt.mfaEnabled ? '000000' : 'Account password'}
+              value={stepUpInput}
+              onChange={(e) => setStepUpInput(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '10px 12px',
+                borderRadius: '8px',
+                background: 'var(--surface2)',
+                border: '1px solid rgba(59, 130, 246, 0.4)',
+                color: 'var(--text)',
+                fontSize: '14px',
+                fontFamily: stepUpPrompt.mfaEnabled ? 'var(--mono)' : undefined,
+                letterSpacing: stepUpPrompt.mfaEnabled ? '3px' : undefined,
+                marginBottom: '18px'
+              }}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+              <button
+                type="button"
+                onClick={() => setStepUpPrompt(null)}
+                style={{ padding: '8px 14px', borderRadius: '6px', background: 'var(--surface2)', color: 'var(--text)', border: '1px solid var(--border)', cursor: 'pointer', fontSize: '12px' }}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={stepUpVerifying || !stepUpInput.trim()}
+                style={{
+                  padding: '8px 16px',
+                  borderRadius: '6px',
+                  background: '#2563eb',
+                  color: '#fff',
+                  border: 'none',
+                  fontWeight: 700,
+                  fontSize: '12px',
+                  cursor: stepUpVerifying ? 'not-allowed' : 'pointer'
+                }}
+              >
+                {stepUpVerifying ? 'Verifying...' : 'Verify & Continue'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

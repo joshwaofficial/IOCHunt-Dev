@@ -8,6 +8,11 @@ const { isRoleAboveOrEqual } = require('../config/roles');
 const appMode = require('../config/appMode');
 const { logSecurityEvent, EVENTS, SEVERITY } = require('../utils/securityLogger');
 const { getCandidateCookieNames } = require('../utils/cookieHelper');
+const { verifyPassword, decryptText } = require('../utils/cryptoHelper');
+const { verifyTOTP } = require('../utils/totpHelper');
+const tenantDbManager = require('../config/tenantDbManager');
+
+const STEP_UP_MFA_TTL_SECONDS = 600; // 10-minute sudo window
 
 const hash = (text) => crypto.createHash('sha256').update(text).digest('hex');
 
@@ -81,7 +86,7 @@ async function getSession(token) {
     const res = await db.query(`
       SELECT s.token, s.user_id, s.username, s.expires_at, s.role, s.tenant_id,
              s.force_password_change, s.aggregator_name, s.display_name,
-             s.last_activity_at, s.idle_timeout_mins, s.user_agent, s.ip_address
+             s.last_activity_at, s.idle_timeout_mins, s.step_up_mfa_until, s.user_agent, s.ip_address
       FROM sessions s
       WHERE (s.token = $1 OR s.token = $2) AND s.expires_at > $3
     `, [tokenHash, token, now]);
@@ -392,6 +397,113 @@ function requireAnalyst(req, res, next) {
   next();
 }
 
+/**
+ * Look up the current session's user record from the appropriate control/tenant database.
+ */
+async function getSessionUser(session) {
+  let queryFn = db.query.bind(db);
+  if (session.tenant_id && session.tenant_id !== 'default' && appMode.isCentralServer()) {
+    try {
+      const tPool = await tenantDbManager.getTenantPool(session.tenant_id);
+      queryFn = tPool.query.bind(tPool);
+    } catch (_) {}
+  }
+  const res = await queryFn(
+    'SELECT id, username, password_hash, salt, mfa_enabled, mfa_secret FROM users WHERE id = $1',
+    [session.user_id]
+  );
+  return res.rows[0] || null;
+}
+
+/**
+ * Verify a step-up MFA credential (TOTP when MFA is enabled, password fallback otherwise).
+ */
+async function verifyStepUpCredential(req, credential) {
+  const user = await getSessionUser(req.session);
+  if (!user) return { ok: false, mfaEnabled: false, error: 'User account not found' };
+
+  const mfaEnabled = Boolean(user.mfa_enabled && user.mfa_secret);
+  if (!credential || typeof credential !== 'string' || !credential.trim()) {
+    return { ok: false, mfaEnabled, missing: true };
+  }
+
+  const clean = credential.trim();
+  if (mfaEnabled) {
+    const plainSecret = user.mfa_secret.startsWith('v1:') ? decryptText(user.mfa_secret) : user.mfa_secret;
+    const valid = verifyTOTP(plainSecret, clean);
+    return { ok: valid, mfaEnabled: true, error: valid ? null : 'Invalid MFA verification code' };
+  }
+
+  const valid = await verifyPassword(clean, user.password_hash, user.salt);
+  return { ok: valid, mfaEnabled: false, error: valid ? null : 'Invalid account password' };
+}
+
+/**
+ * Step-up MFA ("Sudo Mode") middleware for sensitive admin operations.
+ * @param {Object} options
+ * @param {boolean} options.alwaysPrompt - When true, bypasses the cached 10-minute window.
+ */
+function requireStepUpMfa({ alwaysPrompt = false } = {}) {
+  return async (req, res, next) => {
+    try {
+      if (!req.session) {
+        return res.status(401).json({ error: 'Unauthorized: Active session required' });
+      }
+
+      const now = Math.floor(Date.now() / 1000);
+      const stepUpUntil = Number(req.session.step_up_mfa_until) || 0;
+
+      if (!alwaysPrompt && stepUpUntil > now) {
+        return next();
+      }
+
+      const credential = req.body?.mfaCode || req.headers['x-mfa-code'] || '';
+      const check = await verifyStepUpCredential(req, credential);
+
+      if (!check.ok) {
+        if (!check.missing) {
+          logSecurityEvent({
+            event: EVENTS.AUTH_MFA_FAILED,
+            severity: SEVERITY.WARN,
+            tenantId: req.tenantId || 'default',
+            user: req.session.username,
+            ip: req.ip,
+            detail: { action: req.originalUrl, reason: check.error || 'Step-up MFA failed' }
+          });
+        }
+        return res.status(403).json({
+          error: check.missing
+            ? (check.mfaEnabled ? 'Step-up MFA verification required' : 'Password confirmation required')
+            : check.error,
+          code: 'STEP_UP_MFA_REQUIRED',
+          mfaEnabled: check.mfaEnabled,
+          alwaysPrompt
+        });
+      }
+
+      const newUntil = now + STEP_UP_MFA_TTL_SECONDS;
+      if (!alwaysPrompt) {
+        await db.query('UPDATE sessions SET step_up_mfa_until = $1 WHERE token = $2', [newUntil, req.session.token]);
+        req.session.step_up_mfa_until = newUntil;
+      }
+
+      logSecurityEvent({
+        event: 'STEP_UP_MFA_VERIFIED',
+        severity: SEVERITY.INFO,
+        tenantId: req.tenantId || 'default',
+        user: req.session.username,
+        ip: req.ip,
+        detail: { action: req.originalUrl, alwaysPrompt }
+      });
+
+      return next();
+    } catch (err) {
+      console.error('[AUTH] requireStepUpMfa error:', err);
+      return res.status(500).json({ error: 'Step-up verification failed' });
+    }
+  };
+}
+
 module.exports = {
   parseSessionCookie,
   getSession,
@@ -400,5 +512,9 @@ module.exports = {
   requireAdmin,
   requireAnalyst,
   requireKey,
-  requireSessionOrKey
+  requireSessionOrKey,
+  requireStepUpMfa,
+  verifyStepUpCredential,
+  getSessionUser,
+  STEP_UP_MFA_TTL_SECONDS
 };

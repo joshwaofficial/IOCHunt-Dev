@@ -110,6 +110,7 @@ function getTableSchemaSQL() {
       user_agent TEXT DEFAULT '',
       last_activity_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW()),
       idle_timeout_mins INTEGER DEFAULT 0,
+      step_up_mfa_until BIGINT DEFAULT 0,
       created_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW()),
       expires_at BIGINT NOT NULL
     );
@@ -425,10 +426,15 @@ function getTableSchemaSQL() {
       created_by VARCHAR(100) DEFAULT 'admin',
       created_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW()),
       activated_at BIGINT DEFAULT NULL,
-      last_used_at BIGINT DEFAULT NULL
+      last_used_at BIGINT DEFAULT NULL,
+      pending_key_hash VARCHAR(64) DEFAULT NULL,
+      pending_key_prefix VARCHAR(16) DEFAULT NULL,
+      pending_key_expires_at BIGINT DEFAULT NULL,
+      last_rotated_at BIGINT DEFAULT NULL
     );
 
     CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_hash ON agent_keys (key_hash);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_pending_hash ON agent_keys (pending_key_hash) WHERE pending_key_hash IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_agent_keys_tenant_status ON agent_keys (tenant_id, status);
     CREATE INDEX IF NOT EXISTS idx_agent_keys_bound_machine ON agent_keys (tenant_id, bound_machine);
 
@@ -519,6 +525,12 @@ const initDB = async (retries = 10, delay = 3000) => {
           ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_agent TEXT DEFAULT '';
           ALTER TABLE sessions ADD COLUMN IF NOT EXISTS last_activity_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW());
           ALTER TABLE sessions ADD COLUMN IF NOT EXISTS idle_timeout_mins INTEGER DEFAULT 0;
+          ALTER TABLE sessions ADD COLUMN IF NOT EXISTS step_up_mfa_until BIGINT DEFAULT 0;
+          ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_hash VARCHAR(64) DEFAULT NULL;
+          ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_prefix VARCHAR(16) DEFAULT NULL;
+          ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_expires_at BIGINT DEFAULT NULL;
+          ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS last_rotated_at BIGINT DEFAULT NULL;
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_pending_hash ON agent_keys (pending_key_hash) WHERE pending_key_hash IS NOT NULL;
           ALTER TABLE users ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'inherit';
           ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_session_hours INTEGER DEFAULT NULL;
           ALTER TABLE users ADD COLUMN IF NOT EXISTS custom_idle_mins INTEGER DEFAULT NULL;
@@ -567,9 +579,14 @@ const initDB = async (retries = 10, delay = 3000) => {
             created_by VARCHAR(100) DEFAULT 'admin',
             created_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW()),
             activated_at BIGINT DEFAULT NULL,
-            last_used_at BIGINT DEFAULT NULL
+            last_used_at BIGINT DEFAULT NULL,
+            pending_key_hash VARCHAR(64) DEFAULT NULL,
+            pending_key_prefix VARCHAR(16) DEFAULT NULL,
+            pending_key_expires_at BIGINT DEFAULT NULL,
+            last_rotated_at BIGINT DEFAULT NULL
           );
           CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_hash ON agent_keys (key_hash);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_keys_pending_hash ON agent_keys (pending_key_hash) WHERE pending_key_hash IS NOT NULL;
           CREATE INDEX IF NOT EXISTS idx_agent_keys_tenant_status ON agent_keys (tenant_id, status);
           CREATE INDEX IF NOT EXISTS idx_agent_keys_bound_machine ON agent_keys (tenant_id, bound_machine);
         `);

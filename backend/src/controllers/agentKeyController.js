@@ -3,6 +3,12 @@
 // ════════════════════════════════════════════════════════════════
 
 const agentKeyService = require('../services/agentKeyService');
+const db = require('../config/db');
+const {
+  verifyStepUpCredential,
+  getSessionUser,
+  STEP_UP_MFA_TTL_SECONDS
+} = require('../middlewares/authMiddleware');
 const { logSecurityEvent, EVENTS, SEVERITY } = require('../utils/securityLogger');
 const { isInteger, isString, sanitizeText, isEmail, escapeHtml, sanitizeCsvCell } = require('../utils/inputValidator');
 const { getSmtpConfig, createTransporter } = require('../utils/emailHelper');
@@ -385,12 +391,153 @@ async function emailKeys(req, res) {
   }
 }
 
+/**
+ * Get current admin's Step-Up MFA ("Sudo Mode") status
+ */
+async function getStepUpStatus(req, res) {
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const stepUpUntil = Number(req.session?.step_up_mfa_until) || 0;
+    const remainingSeconds = Math.max(0, stepUpUntil - now);
+    const user = await getSessionUser(req.session);
+    const mfaEnabled = Boolean(user?.mfa_enabled && user?.mfa_secret);
+
+    return res.status(200).json({
+      stepUpActive: remainingSeconds > 0,
+      stepUpUntil,
+      remainingSeconds,
+      mfaEnabled
+    });
+  } catch (error) {
+    console.error('[AgentKeyController] getStepUpStatus error:', error);
+    return res.status(500).json({ error: 'Failed to check step-up status' });
+  }
+}
+
+/**
+ * Verify Step-Up MFA credential and activate 10-minute Sudo Mode window
+ */
+async function verifyStepUp(req, res) {
+  try {
+    const credential = req.body?.mfaCode || req.headers['x-mfa-code'] || '';
+    const check = await verifyStepUpCredential(req, credential);
+
+    if (!check.ok) {
+      return res.status(403).json({
+        error: check.error || 'Invalid verification code',
+        code: 'STEP_UP_MFA_REQUIRED',
+        mfaEnabled: check.mfaEnabled
+      });
+    }
+
+    const now = Math.floor(Date.now() / 1000);
+    const stepUpUntil = now + STEP_UP_MFA_TTL_SECONDS;
+    await db.query('UPDATE sessions SET step_up_mfa_until = $1 WHERE token = $2', [stepUpUntil, req.session.token]);
+
+    logSecurityEvent({
+      event: 'STEP_UP_MFA_VERIFIED',
+      severity: SEVERITY.INFO,
+      tenantId: req.tenantId || 'default',
+      user: req.session?.username || 'admin',
+      ip: req.ip,
+      detail: { ttlSeconds: STEP_UP_MFA_TTL_SECONDS }
+    });
+
+    return res.status(200).json({
+      success: true,
+      stepUpActive: true,
+      stepUpUntil,
+      remainingSeconds: STEP_UP_MFA_TTL_SECONDS,
+      mfaEnabled: check.mfaEnabled
+    });
+  } catch (error) {
+    console.error('[AgentKeyController] verifyStepUp error:', error);
+    return res.status(500).json({ error: 'Step-up verification failed' });
+  }
+}
+
+/**
+ * Initiate dual-key rotation ("New Token") for an active key
+ */
+async function rotateKey(req, res) {
+  try {
+    const keyId = parseInt(req.params.id, 10);
+    if (!keyId) {
+      return res.status(400).json({ error: 'Valid key ID is required' });
+    }
+
+    const tenantId = req.tenantId || 'default';
+    const result = await agentKeyService.rotateKey(keyId, tenantId);
+
+    if (!result.found) {
+      return res.status(404).json({ error: 'Agent key not found' });
+    }
+    if (result.invalidStatus) {
+      return res.status(400).json({ error: `Only active machine-bound keys can be rotated (current status: ${result.invalidStatus})` });
+    }
+
+    logSecurityEvent({
+      event: 'AGENT_KEY_ROTATION_INITIATED',
+      severity: SEVERITY.WARN,
+      tenantId,
+      user: req.session?.username || 'admin',
+      ip: req.ip,
+      detail: { keyId, boundMachine: result.boundMachine, newPrefix: result.keyPrefix, expiresAt: result.expiresAt }
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: 'New token generated. Old key remains active for 24 hours until the bound machine uses the new token.',
+      ...result
+    });
+  } catch (error) {
+    console.error('[AgentKeyController] rotateKey error:', error);
+    return res.status(500).json({ error: 'Failed to rotate key: ' + error.message });
+  }
+}
+
+/**
+ * Cancel a pending dual-key rotation
+ */
+async function cancelRotation(req, res) {
+  try {
+    const keyId = parseInt(req.params.id, 10);
+    if (!keyId) {
+      return res.status(400).json({ error: 'Valid key ID is required' });
+    }
+
+    const tenantId = req.tenantId || 'default';
+    const ok = await agentKeyService.cancelRotation(keyId, tenantId);
+    if (!ok) {
+      return res.status(404).json({ error: 'Agent key not found' });
+    }
+
+    logSecurityEvent({
+      event: 'AGENT_KEY_ROTATION_CANCELLED',
+      severity: SEVERITY.INFO,
+      tenantId,
+      user: req.session?.username || 'admin',
+      ip: req.ip,
+      detail: { keyId }
+    });
+
+    return res.status(200).json({ success: true, message: 'Pending key rotation cancelled' });
+  } catch (error) {
+    console.error('[AgentKeyController] cancelRotation error:', error);
+    return res.status(500).json({ error: 'Failed to cancel rotation: ' + error.message });
+  }
+}
+
 module.exports = {
   generateKeys,
   listKeys,
+  rotateKey,
+  cancelRotation,
   revokeKey,
   resetKey,
   deleteKey,
   bulkAction,
-  emailKeys
+  emailKeys,
+  getStepUpStatus,
+  verifyStepUp
 };

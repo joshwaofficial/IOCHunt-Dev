@@ -139,13 +139,94 @@ async function validateAndBindAgentKey(rawKey, reportedMachine, clientIp) {
     }
   }
 
-  // 2. Cache Miss: Query PostgreSQL
+  // 2. Cache Miss: Query PostgreSQL (primary key_hash first)
   const res = await db.query(
     'SELECT id, tenant_id, key_prefix, bound_machine, label, status FROM agent_keys WHERE key_hash = $1',
     [keyHash]
   );
 
   if (res.rows.length === 0) {
+    // 2b. Check Dual-Key Rotation (pending_key_hash)
+    const pendingRes = await db.query(
+      'SELECT id, tenant_id, key_hash AS old_key_hash, key_prefix, pending_key_prefix, pending_key_expires_at, bound_machine, label, status FROM agent_keys WHERE pending_key_hash = $1',
+      [keyHash]
+    );
+
+    if (pendingRes.rows.length === 0) {
+      return { valid: false, reason: 'Invalid API key' };
+    }
+
+    const pRow = pendingRes.rows[0];
+    const now = Math.floor(Date.now() / 1000);
+
+    if (pRow.status !== 'active') {
+      return { valid: false, reason: 'Agent key is deactivated or revoked' };
+    }
+
+    if (pRow.pending_key_expires_at && Number(pRow.pending_key_expires_at) <= now) {
+      await db.query(
+        'UPDATE agent_keys SET pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = $1',
+        [pRow.id]
+      );
+      return { valid: false, reason: 'Rotated key has expired (24h window exceeded)' };
+    }
+
+    // Strict machine lock: only the bound machine may complete the rotation
+    const boundNorm = pRow.bound_machine ? pRow.bound_machine.trim().toLowerCase() : '';
+    if (!normReported || (boundNorm && boundNorm !== 'unnamed-endpoint' && boundNorm !== normReported)) {
+      return {
+        valid: false,
+        reason: 'Machine identity mismatch: Rotated key is locked to another endpoint',
+        internalReason: `Rotated key for '${pRow.bound_machine}' rejected for '${reportedMachine || 'unknown'}'`,
+        boundMachine: pRow.bound_machine
+      };
+    }
+
+    // Atomically promote pending_key_hash -> key_hash and delete the old hash
+    const promoteRes = await db.query(`
+      UPDATE agent_keys
+      SET key_hash = pending_key_hash,
+          key_prefix = COALESCE(pending_key_prefix, key_prefix),
+          pending_key_hash = NULL,
+          pending_key_prefix = NULL,
+          pending_key_expires_at = NULL,
+          last_rotated_at = $1,
+          last_used_at = $1
+      WHERE id = $2 AND pending_key_hash = $3
+      RETURNING id, tenant_id, bound_machine, label
+    `, [now, pRow.id, keyHash]);
+
+    if (promoteRes.rows.length > 0) {
+      const promoted = promoteRes.rows[0];
+      if (isRedisConnected()) {
+        try {
+          const redis = getRedisClient();
+          await redis.del(`agent_key:${pRow.old_key_hash}`);
+          await redis.set(
+            cacheKey,
+            JSON.stringify({
+              id: promoted.id,
+              tenantId: promoted.tenant_id,
+              boundMachine: promoted.bound_machine,
+              label: promoted.label,
+              status: 'active'
+            }),
+            'EX',
+            REDIS_KEY_TTL
+          );
+        } catch (_) {}
+      }
+
+      return {
+        valid: true,
+        id: promoted.id,
+        tenantId: promoted.tenant_id,
+        boundMachine: promoted.bound_machine,
+        label: promoted.label,
+        rotated: true
+      };
+    }
+
     return { valid: false, reason: 'Invalid API key' };
   }
 
@@ -289,6 +370,61 @@ async function validateAndBindAgentKey(rawKey, reportedMachine, clientIp) {
   return { valid: false, reason: 'Key status invalid' };
 }
 
+const ROTATION_TTL_SECONDS = 86400; // 24 hours
+
+/**
+ * Initiate dual-key rotation for an active key.
+ * Keeps the old key_hash active until the bound machine authenticates with the new token (or 24h expiry).
+ */
+async function rotateKey(id, tenantId) {
+  const queryParam = tenantId === 'all'
+    ? 'SELECT id, tenant_id, bound_machine, label, status FROM agent_keys WHERE id = $1'
+    : 'SELECT id, tenant_id, bound_machine, label, status FROM agent_keys WHERE id = $1 AND tenant_id = $2';
+  const queryArgs = tenantId === 'all' ? [id] : [id, tenantId];
+
+  const checkRes = await db.query(queryParam, queryArgs);
+  if (checkRes.rows.length === 0) return { found: false };
+
+  const row = checkRes.rows[0];
+  if (row.status !== 'active') {
+    return { found: true, invalidStatus: row.status };
+  }
+
+  const rawKey = crypto.randomBytes(16).toString('base64url');
+  const pendingPrefix = rawKey.slice(0, 8);
+  const pendingHash = hashKey(rawKey);
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + ROTATION_TTL_SECONDS;
+
+  await db.query(
+    'UPDATE agent_keys SET pending_key_hash = $1, pending_key_prefix = $2, pending_key_expires_at = $3 WHERE id = $4',
+    [pendingHash, pendingPrefix, expiresAt, id]
+  );
+
+  return {
+    found: true,
+    id: row.id,
+    key: rawKey,
+    keyPrefix: pendingPrefix,
+    boundMachine: row.bound_machine,
+    label: row.label,
+    expiresAt
+  };
+}
+
+/**
+ * Cancel a pending dual-key rotation
+ */
+async function cancelRotation(id, tenantId) {
+  const queryParam = tenantId === 'all'
+    ? 'UPDATE agent_keys SET pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = $1 RETURNING id'
+    : 'UPDATE agent_keys SET pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = $1 AND tenant_id = $2 RETURNING id';
+  const queryArgs = tenantId === 'all' ? [id] : [id, tenantId];
+
+  const res = await db.query(queryParam, queryArgs);
+  return res.rows.length > 0;
+}
+
 /**
  * Revoke an active or pending key immediately
  */
@@ -302,7 +438,10 @@ async function revokeKey(id, tenantId) {
   if (checkRes.rows.length === 0) return false;
 
   const keyHash = checkRes.rows[0].key_hash;
-  await db.query("UPDATE agent_keys SET status = 'revoked' WHERE id = $1", [id]);
+  await db.query(
+    "UPDATE agent_keys SET status = 'revoked', pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = $1",
+    [id]
+  );
 
   // Evict from Redis immediately
   if (isRedisConnected()) {
@@ -329,7 +468,7 @@ async function resetKey(id, tenantId) {
 
   const keyHash = checkRes.rows[0].key_hash;
   await db.query(
-    "UPDATE agent_keys SET bound_machine = NULL, status = 'pending', activated_at = NULL WHERE id = $1",
+    "UPDATE agent_keys SET bound_machine = NULL, status = 'pending', activated_at = NULL, pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = $1",
     [id]
   );
 
@@ -394,8 +533,12 @@ async function listKeys({ tenantId = 'default', status = 'all', search = '', lim
 
   const whereSql = whereClauses.length > 0 ? `WHERE ${whereClauses.join(' AND ')}` : '';
 
+  const now = Math.floor(Date.now() / 1000);
   const dataQuery = `
-    SELECT id, tenant_id, key_prefix, bound_machine, label, status, created_by, created_at, activated_at, last_used_at
+    SELECT id, tenant_id, key_prefix, bound_machine, label, status, created_by, created_at, activated_at, last_used_at,
+           CASE WHEN pending_key_expires_at IS NOT NULL AND pending_key_expires_at > ${now} THEN pending_key_prefix ELSE NULL END AS pending_key_prefix,
+           CASE WHEN pending_key_expires_at IS NOT NULL AND pending_key_expires_at > ${now} THEN pending_key_expires_at ELSE NULL END AS pending_key_expires_at,
+           last_rotated_at
     FROM agent_keys
     ${whereSql}
     ORDER BY created_at DESC
@@ -451,7 +594,10 @@ async function bulkRevokeKeys(ids, tenantId) {
   if (checkRes.rows.length === 0) return 0;
 
   const targetIds = checkRes.rows.map(r => r.id);
-  await db.query("UPDATE agent_keys SET status = 'revoked' WHERE id = ANY($1)", [targetIds]);
+  await db.query(
+    "UPDATE agent_keys SET status = 'revoked', pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = ANY($1)",
+    [targetIds]
+  );
 
   // Evict from Redis immediately
   if (isRedisConnected()) {
@@ -486,7 +632,7 @@ async function bulkResetKeys(ids, tenantId) {
 
   const targetIds = checkRes.rows.map(r => r.id);
   await db.query(
-    "UPDATE agent_keys SET bound_machine = NULL, status = 'pending', activated_at = NULL WHERE id = ANY($1)",
+    "UPDATE agent_keys SET bound_machine = NULL, status = 'pending', activated_at = NULL, pending_key_hash = NULL, pending_key_prefix = NULL, pending_key_expires_at = NULL WHERE id = ANY($1)",
     [targetIds]
   );
 
@@ -537,6 +683,8 @@ module.exports = {
   hashKey,
   generateBulkKeys,
   validateAndBindAgentKey,
+  rotateKey,
+  cancelRotation,
   revokeKey,
   resetKey,
   deleteKey,
