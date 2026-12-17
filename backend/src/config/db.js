@@ -40,7 +40,7 @@ const connectionString = process.env.CONTROL_PLANE_DB_URL
 
 const poolConfig = {
   connectionString,
-  max: 20,
+  max: parseInt(process.env.DB_POOL_MAX || '30', 10),
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 5000
 };

@@ -11,9 +11,9 @@ const { Pool } = require('pg');
 const crypto = require('crypto');
 
 // ── Configuration ───────────────────────────────────────────────
-const MAX_CACHED_POOLS = 50;
+const MAX_CACHED_POOLS = parseInt(process.env.TENANT_MAX_CACHED_POOLS || '20', 10);
 const POOL_IDLE_TIMEOUT_MS = 5 * 60 * 1000; // 5 minutes
-const POOL_MAX_CONNECTIONS = 20;             // per tenant (scales for concurrent machine ingestion and dashboards)
+const POOL_MAX_CONNECTIONS = parseInt(process.env.TENANT_POOL_MAX || '15', 10); // per tenant (20 * 15 + 30 control = 330 < 400 max_connections)
 const CONNECTION_TIMEOUT_MS = 5000;
 
 // ── Pool Cache ──────────────────────────────────────────────────
@@ -488,12 +488,18 @@ function getPoolStats() {
   return stats;
 }
 
+async function closeAllPools() {
+  const entries = Array.from(tenantPools.keys());
+  await Promise.all(entries.map((tenantId) => closeTenantPool(tenantId).catch(() => {})));
+}
+
 module.exports = {
   init,
   getTenantPool,
   queryTenant,
   provisionTenantDb,
   closeTenantPool,
+  closeAllPools,
   getPoolStats,
   encryptPassword,
   decryptPassword

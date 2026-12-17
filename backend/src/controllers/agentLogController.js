@@ -9,8 +9,121 @@ const sseBroadcaster = require('../services/sseBroadcaster');
 const { detectNoise, classifySeverity, parseCategory, normalizeToUTC } = require('../utils/ingestHelpers');
 const { isAggregator } = require('../config/appMode');
 const syncService = require('../modules/aggregator/services/syncService');
+const { publishToStream } = require('../services/redisIngestion');
 const crypto = require('crypto');
-const { isIdentifier, isString, sanitizeText } = require('../utils/inputValidator');
+const { isIdentifier, sanitizeText } = require('../utils/inputValidator');
+
+function dedupeBatchInMemory(rows) {
+  const seen = new Set();
+  const unique = [];
+  for (const r of rows) {
+    const msgHash = crypto.createHash('md5').update(r.message).digest('hex');
+    const key = `${r.ts}|${r.tag}|${msgHash}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      unique.push(r);
+    }
+  }
+  return unique;
+}
+
+async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, rows) {
+  const tenantPool = await req.getTenantPool();
+  const client = await tenantPool.connect();
+
+  let uniqueRows = [];
+  try {
+    if (rows.length > 0) {
+      const timestamps = rows.map(r => r.ts).filter(Boolean);
+      const existingSet = new Set();
+
+      const toIsoDate = (val) => {
+        try {
+          const d = new Date(val);
+          return isNaN(d.getTime()) ? String(val || '') : d.toISOString();
+        } catch (_) {
+          return String(val || '');
+        }
+      };
+
+      if (timestamps.length > 0) {
+        const minTs = timestamps.reduce((a, b) => a < b ? a : b);
+        const maxTs = timestamps.reduce((a, b) => a > b ? a : b);
+
+        try {
+          const existingRes = await client.query(
+            'SELECT ts, tag, md5(message) as msg_hash FROM events WHERE machine=$1 AND ts >= $2 AND ts <= $3',
+            [machine, minTs, maxTs]
+          );
+          for (const er of existingRes.rows) {
+            existingSet.add(`${toIsoDate(er.ts)}|${er.tag}|${er.msg_hash}`);
+          }
+        } catch (_) {}
+      }
+
+      for (const r of rows) {
+        const msgHash = crypto.createHash('md5').update(r.message).digest('hex');
+        const key = `${toIsoDate(r.ts)}|${r.tag}|${msgHash}`;
+        if (!existingSet.has(key)) {
+          existingSet.add(key);
+          uniqueRows.push(r);
+        }
+      }
+    }
+
+    if (uniqueRows.length > 0) {
+      await client.query('BEGIN');
+
+      const CHUNK_SIZE = 1000;
+      for (let i = 0; i < uniqueRows.length; i += CHUNK_SIZE) {
+        const slice = uniqueRows.slice(i, i + CHUNK_SIZE);
+        const insertValues = [];
+        const insertParams = [];
+        let pIdx = 1;
+
+        for (const e of slice) {
+          insertValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, (EXTRACT(EPOCH FROM NOW())::INTEGER), $${pIdx++})`);
+          insertParams.push(
+            aggregatorName,
+            e.machine,
+            safeLabel || e.machine,
+            e.ts,
+            e.tag,
+            e.severity,
+            e.category,
+            e.message,
+            e.is_noise,
+            !isAggNode
+          );
+        }
+
+        await client.query(`
+          INSERT INTO events (aggregator_name, machine, label, ts, tag, severity, category, message, is_noise, received, is_forwarded)
+          VALUES ${insertValues.join(', ')}
+        `, insertParams);
+      }
+
+      await client.query(`
+        INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
+        VALUES ($1, $2, $3, $4, NOW(), $5, $6)
+        ON CONFLICT(id) DO UPDATE SET
+          label       = EXCLUDED.label,
+          last_seen   = NOW(),
+          event_count = machines.event_count + EXCLUDED.event_count,
+          ip          = EXCLUDED.ip
+      `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
+
+      await client.query('COMMIT');
+    }
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+
+  return uniqueRows;
+}
 
 async function ingestAgentLogs(req, res) {
   try {
@@ -69,112 +182,50 @@ async function ingestAgentLogs(req, res) {
         const rawTag = typeof e.tag === 'string' ? e.tag.slice(0, 128) : '';
         const sev = classifySeverity(rawTag, rawMsg);
         return {
+          aggregator_name: aggregatorName,
           machine,
+          label: safeLabel || machine,
           ts: normalizeToUTC(e.ts, displayTimezone),
           tag: rawTag,
           severity: sev,
           category: typeof e.category === 'string' ? e.category.slice(0, 64) : parseCategory(rawTag, rawMsg),
           message: rawMsg,
           is_noise: detectNoise(rawTag, rawMsg, sev),
+          is_forwarded: !isAggNode
         };
       });
 
-    const tenantPool = await req.getTenantPool();
-    const client = await tenantPool.connect();
-    
-    let uniqueRows = [];
-    try {
-      // 1. Optimized bulk deduplication using timestamp window and hash lookup (single round-trip query)
-      if (rows.length > 0) {
-        const timestamps = rows.map(r => r.ts).filter(Boolean);
-        const existingSet = new Set();
-        
-        const toIsoDate = (val) => {
-          try {
-            const d = new Date(val);
-            return isNaN(d.getTime()) ? String(val || '') : d.toISOString();
-          } catch (_) {
-            return String(val || '');
-          }
-        };
+    const uniqueRows = dedupeBatchInMemory(rows);
+    const tenantId = req.tenantId || (isAggNode ? 'aggregator' : 'default');
 
-        if (timestamps.length > 0) {
-          const minTs = timestamps.reduce((a, b) => a < b ? a : b);
-          const maxTs = timestamps.reduce((a, b) => a > b ? a : b);
-          
-          try {
-            const existingRes = await client.query(
-              'SELECT ts, tag, md5(message) as msg_hash FROM events WHERE machine=$1 AND ts >= $2 AND ts <= $3',
-              [machine, minTs, maxTs]
-            );
-            for (const er of existingRes.rows) {
-              existingSet.add(`${toIsoDate(er.ts)}|${er.tag}|${er.msg_hash}`);
-            }
-          } catch (_) {}
+    let queuedViaRedis = false;
+    if (uniqueRows.length > 0) {
+      const streamItems = [
+        ...uniqueRows,
+        {
+          _type: 'agent_heartbeat',
+          id: machine,
+          aggregator_name: aggregatorName,
+          name: machine,
+          label: safeLabel || machine,
+          ip: clientIp,
+          event_count_delta: uniqueRows.length
         }
+      ];
 
-        for (const r of rows) {
-          const msgHash = crypto.createHash('md5').update(r.message).digest('hex');
-          const key = `${toIsoDate(r.ts)}|${r.tag}|${msgHash}`;
-          if (!existingSet.has(key)) {
-            existingSet.add(key);
-            uniqueRows.push(r);
-          }
-        }
-      }
+      try {
+        await publishToStream('ingest:agent', tenantId, streamItems);
+        queuedViaRedis = true;
+      } catch (redisErr) {
+        console.warn(`[AgentLogController] Redis Stream unavailable, falling back to direct Postgres write: ${redisErr.message}`);
+        const persistedRows = await persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, uniqueRows);
 
-      if (uniqueRows.length > 0) {
-        await client.query('BEGIN');
-        
-        // 2. Bulk insert events in safe chunks of 1000 to respect Postgres 65535 parameter limit
-        const CHUNK_SIZE = 1000;
-        for (let i = 0; i < uniqueRows.length; i += CHUNK_SIZE) {
-          const slice = uniqueRows.slice(i, i + CHUNK_SIZE);
-          const insertValues = [];
-          const insertParams = [];
-          let pIdx = 1;
-          
-          for (const e of slice) {
-            insertValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, (EXTRACT(EPOCH FROM NOW())::INTEGER), $${pIdx++})`);
-            insertParams.push(
-              aggregatorName,
-              e.machine,
-              safeLabel || e.machine,
-              e.ts,
-              e.tag,
-              e.severity,
-              e.category,
-              e.message,
-              e.is_noise,
-              !isAggNode
-            );
-          }
-
-          await client.query(`
-            INSERT INTO events (aggregator_name, machine, label, ts, tag, severity, category, message, is_noise, received, is_forwarded)
-            VALUES ${insertValues.join(', ')}
-          `, insertParams);
-        }
-
-        await client.query(`
-          INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
-          VALUES ($1, $2, $3, $4, NOW(), $5, $6)
-          ON CONFLICT(id) DO UPDATE SET
-            label       = EXCLUDED.label,
-            last_seen   = NOW(),
-            event_count = machines.event_count + EXCLUDED.event_count,
-            ip          = EXCLUDED.ip
-        `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
-
-        await client.query('COMMIT');
-
-        // Buffer critical severity logs for SOC email notification background worker
-        const criticalEvents = uniqueRows.filter(e => String(e.severity).toLowerCase() === 'critical');
+        // Buffer critical severity logs only on fallback path (bulkWorker handles it on Redis path)
+        const criticalEvents = persistedRows.filter(e => String(e.severity).toLowerCase() === 'critical');
         if (criticalEvents.length > 0) {
           try {
             const { getRedisClient } = require('../config/redisClient');
             const redis = getRedisClient();
-            const tenantId = req.tenantId || 'default';
             const pipeline = redis.pipeline();
             for (const ce of criticalEvents) {
               pipeline.rpush(`critical_alert_buffer:${tenantId}`, JSON.stringify({
@@ -188,20 +239,14 @@ async function ingestAgentLogs(req, res) {
               }));
             }
             await pipeline.exec();
-            console.log(`[AgentLogController] Buffered ${criticalEvents.length} critical log(s) for tenant "${tenantId}" alert worker`);
-          } catch (bufErr) {
-            console.error(`[AgentLogController] Error buffering critical logs:`, bufErr.message);
-          }
+          } catch (_) {}
+        }
+
+        if (persistedRows.length > 0) {
+          syncService.triggerSync();
         }
       }
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
 
-    if (uniqueRows.length > 0) {
       // Realtime SSE broadcast for analysts (scoped to this tenant)
       const sseTenant = req.tenantId || 'default';
       for (const e of uniqueRows) {
@@ -209,12 +254,9 @@ async function ingestAgentLogs(req, res) {
           sseBroadcaster.broadcast('new_event', { ...e, label: safeLabel || machine, aggregator_name: aggregatorName }, sseTenant);
         }
       }
-
-      // TRIGGER EVENT-DRIVEN SYNC (After successful DB commit)
-      syncService.triggerSync();
     }
 
-    return res.json({ success: true, processed: uniqueRows.length });
+    return res.json({ success: true, processed: uniqueRows.length, queued: queuedViaRedis });
   } catch (error) {
     console.error('[Agent Ingest Error]', error);
     res.status(500).json({ error: 'Internal server error' });

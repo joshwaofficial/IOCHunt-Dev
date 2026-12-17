@@ -681,7 +681,8 @@ app.post('/api/super/logout', async (req, res) => {
   try {
     const token = req.cookies?.super_session || req.headers['authorization']?.replace('Bearer ', '');
     if (token) {
-      await pool.query('DELETE FROM super_sessions WHERE token = $1', [token]).catch(() => {});
+      const tokenHash = hashSessionToken(token);
+      await pool.query('DELETE FROM super_sessions WHERE token = $1 OR token = $2', [tokenHash, token]).catch(() => {});
     }
     res.clearCookie('super_session', { path: '/', httpOnly: true, secure: true, sameSite: 'strict' });
     res.json({ success: true, message: 'Logged out successfully' });

@@ -53,7 +53,6 @@ export default function AgentKeys() {
 
   // Step-Up MFA ("Sudo Mode") state
   const [mfaEnabled, setMfaEnabled] = useState(true);
-  const [stepUpSeconds, setStepUpSeconds] = useState(0);
   const [generateMfaCode, setGenerateMfaCode] = useState('');
   const [bulkMfaCode, setBulkMfaCode] = useState('');
   const [stepUpPrompt, setStepUpPrompt] = useState(null); // { pendingAction: () => Promise<void>, mfaEnabled: boolean }
@@ -65,21 +64,12 @@ export default function AgentKeys() {
     try {
       const res = await axios.get('/api/agent-keys/step-up/status');
       setMfaEnabled(Boolean(res.data.mfaEnabled));
-      setStepUpSeconds(Number(res.data.remainingSeconds) || 0);
     } catch (_) {}
   };
 
   useEffect(() => {
     fetchStepUpStatus();
   }, [isAdmin]);
-
-  useEffect(() => {
-    if (stepUpSeconds <= 0) return undefined;
-    const timer = setInterval(() => {
-      setStepUpSeconds((prev) => (prev > 1 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [stepUpSeconds > 0]);
 
   const fetchKeys = async () => {
     try {
@@ -409,14 +399,13 @@ export default function AgentKeys() {
     if (!stepUpInput.trim() || !stepUpPrompt) return;
     try {
       setStepUpVerifying(true);
-      const res = await axios.post('/api/agent-keys/step-up/verify', {
+      await axios.post('/api/agent-keys/step-up/verify', {
         mfaCode: stepUpInput.trim()
       });
-      setStepUpSeconds(Number(res.data.remainingSeconds) || 600);
       const retryFn = stepUpPrompt.retryFn;
       setStepUpPrompt(null);
       setStepUpInput('');
-      toast.success('Step-Up MFA verified (10-minute Sudo Mode active)');
+      toast.success('Step-Up MFA verified (active for 10 minutes)');
       if (retryFn) {
         await retryFn();
       }
@@ -487,27 +476,6 @@ export default function AgentKeys() {
 
         {isAdmin && (
           <div style={{ display: 'flex', gap: '10px', alignItems: 'center' }}>
-            {stepUpSeconds > 0 && (
-              <div
-                title="Step-Up MFA Sudo Mode is active for single-key actions"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  padding: '6px 12px',
-                  borderRadius: '8px',
-                  background: 'rgba(34, 197, 94, 0.12)',
-                  border: '1px solid rgba(34, 197, 94, 0.3)',
-                  color: '#22c55e',
-                  fontSize: '11px',
-                  fontWeight: 700,
-                  fontFamily: 'var(--mono)'
-                }}
-              >
-                <span className="material-symbols-outlined" style={{ fontSize: '15px' }}>verified_user</span>
-                SUDO {Math.floor(stepUpSeconds / 60)}:{String(stepUpSeconds % 60).padStart(2, '0')}
-              </div>
-            )}
             <button
               onClick={handleExportTableCsv}
               disabled={keys.length === 0}

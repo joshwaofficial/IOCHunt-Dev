@@ -106,13 +106,15 @@ const dashboardRoutes = require('./routes/dashboardRoutes');
 const firewallController = require('./controllers/firewallController');
 const logRoutes = require('./routes/logRoutes');
 
+const jsonWithSanitize = (opts) => [express.json(opts), sanitizationMiddleware];
+
 // Instance Information & Setup Wizard
-app.use('/api/instance', express.json(), instanceRoutes);
+app.use('/api/instance', jsonWithSanitize(), instanceRoutes);
 
 // Auth & Users
-app.use('/api/auth', express.json(), authRoutes);
-app.use('/api/users', express.json(), userRoutes);
-app.use('/api/agent-keys', express.json(), require('./routes/agentKeyRoutes'));
+app.use('/api/auth', jsonWithSanitize(), authRoutes);
+app.use('/api/users', jsonWithSanitize(), userRoutes);
+app.use('/api/agent-keys', jsonWithSanitize(), require('./routes/agentKeyRoutes'));
 
 // Agent Connection Verification Challenge
 app.get('/api/challenge', requireKey, (req, res) => {
@@ -132,10 +134,10 @@ app.get('/api/challenge', requireKey, (req, res) => {
 });
 
 // Direct Agent Ingestion Endpoint (Scenario 2 or local branch agents)
-app.use('/api/logs', express.json({ limit: '50mb' }), logRoutes);
+app.use('/api/logs', jsonWithSanitize({ limit: '50mb' }), logRoutes);
 
 // Machines & Incidents
-app.use('/api/machines', express.json(), machineRoutes);
+app.use('/api/machines', jsonWithSanitize(), machineRoutes);
 app.use('/api/incidents', (req, res, next) => {
   const appMode = require('./config/appMode');
   if (appMode.isAggregator()) {
@@ -145,10 +147,10 @@ app.use('/api/incidents', (req, res, next) => {
     });
   }
   next();
-}, requireCentralServer, express.json(), incidentRoutes);
+}, requireCentralServer, jsonWithSanitize(), incidentRoutes);
 
 // Reports & Email Schedules
-app.use('/api/reports', express.json(), reportRoutes);
+app.use('/api/reports', jsonWithSanitize(), reportRoutes);
 app.use('/api/smtp', (req, res, next) => {
   const appMode = require('./config/appMode');
   if (appMode.isAggregator()) {
@@ -158,11 +160,11 @@ app.use('/api/smtp', (req, res, next) => {
     });
   }
   next();
-}, requireCentralServer, express.json(), emailRoutes);
+}, requireCentralServer, jsonWithSanitize(), emailRoutes);
 
 // Policy & Machine Groups
-app.use('/api/policy', express.json(), policyRoutes);
-app.use('/api/groups', express.json(), groupRoutes);
+app.use('/api/policy', jsonWithSanitize(), policyRoutes);
+app.use('/api/groups', jsonWithSanitize(), groupRoutes);
 
 
 // Firewall Analytics
@@ -172,7 +174,7 @@ app.get('/api/firewall/stats', requireSessionOrKey, firewallController.getFirewa
 app.get('/api/firewall/alerts', requireSessionOrKey, firewallController.getSecurityAlerts);
 app.get('/api/firewall/live', requireSessionOrKey, firewallController.getLiveEvents);
 app.get('/api/firewall/config-info', requireSessionOrKey, firewallController.getConfigInfo);
-app.post('/api/firewall/ingest', requireSessionOrKey, express.json({ limit: '10mb' }), express.text({ limit: '10mb' }), firewallController.ingestSyslog);
+app.post('/api/firewall/ingest', requireSessionOrKey, express.json({ limit: '10mb' }), express.text({ limit: '10mb' }), sanitizationMiddleware, firewallController.ingestSyslog);
 
 // SSE Real-Time Stream (authenticated + per-tenant isolated)
 app.get('/api/stream', requireSession, sseBroadcaster.subscribe);
@@ -190,23 +192,23 @@ app.get('/api/aggregators', requireSession, (req, res, next) => {
   next();
 });
 
-app.use('/api/aggregators', requireCentralServer, express.json(), aggregatorRoutes);
+app.use('/api/aggregators', requireCentralServer, jsonWithSanitize(), aggregatorRoutes);
 app.use('/api/ingest', requireCentralServer, ingestRoutes); // Handles batch streams
 
 // ── Data Retention & Expiration Management (Central & Branch) ──
 const retentionRoutes = require('./routes/retentionRoutes');
-app.use('/api/retention', express.json(), retentionRoutes);
+app.use('/api/retention', jsonWithSanitize(), retentionRoutes);
 
 // ── Threat Hunting & Threat Intelligence Feeds ──
 const threatHuntingRoutes = require('./routes/threatHuntingRoutes');
-app.use('/api/threat-hunting', express.json(), threatHuntingRoutes);
+app.use('/api/threat-hunting', jsonWithSanitize(), threatHuntingRoutes);
 
 // ── Aggregator Specific Modules ─────────────────────────────────
 const aggregatorSettingsRoutes = require('./modules/aggregator/routes/settingsRoutes');
 const fwSourceRoutes = require('./modules/aggregator/routes/fwSourceRoutes');
 
-app.use('/api/settings', requireAggregator, express.json(), aggregatorSettingsRoutes);
-app.use('/api/fw-sources', requireAggregator, express.json(), fwSourceRoutes);
+app.use('/api/settings', requireAggregator, jsonWithSanitize(), aggregatorSettingsRoutes);
+app.use('/api/fw-sources', requireAggregator, jsonWithSanitize(), fwSourceRoutes);
 
 // ── Health Check ────────────────────────────────────────────────
 app.get('/api/ping', (req, res) => {
@@ -368,6 +370,7 @@ db.initDB().then(async () => {
     db.query('TRUNCATE TABLE email_schedules CASCADE;').catch(() => {});
     initSyslogReceiver().catch(err => console.error('[Syslog Error]', err.message));
     initSourceWatchers().catch(err => console.error('[Watcher Error]', err.message));
+    startWorker().catch(err => console.error('[BulkWorker Error]', err.message));
     startSyncService();
     startRetentionService();
   }
@@ -404,6 +407,54 @@ db.initDB().then(async () => {
       ips.forEach(ip => console.log(`  ➜ Network: http://${ip}:${PORT}`));
     });
   }
+
+  // Graceful shutdown for Docker SIGTERM / SIGINT
+  let shuttingDown = false;
+  async function gracefulShutdown(signal) {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    console.log(`[Shutdown] Received ${signal}. Draining connections...`);
+
+    const forceTimer = setTimeout(() => {
+      console.error('[Shutdown] Timed out waiting for drain; forcing exit.');
+      process.exit(1);
+    }, 15000);
+    forceTimer.unref();
+
+    try {
+      if (server) {
+        await new Promise((resolve) => server.close(() => resolve()));
+      }
+      const { closeSyslogReceiver } = require('./utils/syslogReceiver');
+      await closeSyslogReceiver().catch(() => {});
+
+      const { stopSyncService } = require('./modules/aggregator/services/syncService');
+      await stopSyncService().catch(() => {});
+
+      const { stopWorker } = require('./workers/bulkWorker');
+      await stopWorker().catch(() => {});
+
+      const { closeRedis } = require('./config/redisClient');
+      await closeRedis().catch(() => {});
+
+      const tenantDbManager = require('./config/tenantDbManager');
+      await tenantDbManager.closeAllPools().catch(() => {});
+
+      if (db.pool && typeof db.pool.end === 'function') {
+        await db.pool.end().catch(() => {});
+      }
+      console.log('[Shutdown] Clean exit.');
+      clearTimeout(forceTimer);
+      process.exit(0);
+    } catch (shutdownErr) {
+      console.error('[Shutdown] Error during cleanup:', shutdownErr.message);
+      clearTimeout(forceTimer);
+      process.exit(1);
+    }
+  }
+
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
 }).catch(err => {
   console.error('[FATAL] Initialization failed:', err.message);
   process.exit(1);

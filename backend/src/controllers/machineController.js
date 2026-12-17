@@ -68,8 +68,8 @@ async function updateMachinePolicy(req, res) {
  */
 async function getClients(req, res) {
   try {
-    if (req.isAgentKey) {
-      return res.status(403).json({ error: 'Forbidden: Agents cannot view client directory' });
+    if (!req.session || req.isAgentKey || req.authType === 'tenant_agent' || req.authType === 'aggregator_agent') {
+      return res.status(403).json({ error: 'Forbidden: Authenticated user session required to view client directory' });
     }
     let from, to;
     if (req.query.from && req.query.to && req.query.from !== 'undefined' && req.query.to !== 'undefined') {
@@ -92,41 +92,66 @@ async function getClients(req, res) {
     const machinesRes = await req.queryTenant(machinesQuery);
     const machines = machinesRes.rows;
 
+    const [incidentsRes, statsRes, policiesRes] = await Promise.all([
+      req.queryTenant(
+        `SELECT LOWER(e.machine) AS machine_key, COUNT(DISTINCT i.id) AS count
+         FROM incidents i
+         JOIN incident_events ie ON i.id = ie.incident_id
+         JOIN events e ON ie.event_id = e.id
+         WHERE i.status != 'resolved'
+         GROUP BY LOWER(e.machine)`
+      ),
+      req.queryTenant(
+        `SELECT
+          LOWER(machine) AS machine_key,
+          COUNT(*) AS total_recent,
+          SUM(CASE WHEN LOWER(severity) = 'critical' THEN 1 ELSE 0 END) AS critical,
+          SUM(CASE WHEN LOWER(severity) = 'high' THEN 1 ELSE 0 END) AS high,
+          SUM(CASE WHEN category IN ('DOMAIN','ADCS') OR tag ILIKE '%DCSYNC%' OR tag ILIKE '%KERBEROAST%' OR tag ILIKE '%SPRAY%' OR tag ILIKE '%NTLM-BRUTE%' THEN 1 ELSE 0 END) AS ad_events
+         FROM events
+         WHERE ts >= $1
+         GROUP BY LOWER(machine)`,
+        [from]
+      ),
+      req.queryTenant(
+        `SELECT LOWER(machine) AS machine_key, MAX(updated_at) AS updated_at
+         FROM policies
+         GROUP BY LOWER(machine)`
+      )
+    ]);
+
+    const incidentMap = new Map();
+    for (const r of incidentsRes.rows) {
+      incidentMap.set(r.machine_key, parseInt(r.count || 0, 10));
+    }
+
+    const statsMap = new Map();
+    for (const r of statsRes.rows) {
+      statsMap.set(r.machine_key, r);
+    }
+
+    const policyMap = new Map();
+    for (const r of policiesRes.rows) {
+      policyMap.set(r.machine_key, r.updated_at || 0);
+    }
+
     const clients = [];
     for (const m of machines) {
+      const mKey = String(m.id || '').toLowerCase();
       const lastSeenEpoch = m.last_seen ? Math.floor(new Date(m.last_seen).getTime() / 1000) : 0;
       const diff = now - lastSeenEpoch;
       // Online strictly if last_seen was in the last 300 seconds (5m) and not in the future (allowing up to 30s clock skew)
-      const isOnline = lastSeenEpoch > 0 && diff >= -30 && diff <= 300; 
+      const isOnline = lastSeenEpoch > 0 && diff >= -30 && diff <= 300;
 
-      const activeIncidentCount = await req.queryTenant(
-        `SELECT COUNT(DISTINCT i.id) as count 
-         FROM incidents i 
-         JOIN incident_events ie ON i.id = ie.incident_id 
-         JOIN events e ON ie.event_id = e.id 
-         WHERE e.machine = $1 AND i.status != 'resolved'`,
-        [m.id]
-      );
-      const incidentsCount = parseInt(activeIncidentCount.rows[0].count, 10);
+      const incidentsCount = incidentMap.get(mKey) || 0;
+      const mStats = statsMap.get(mKey);
+      const totalRecent = parseInt(mStats?.total_recent || 0, 10);
+      const criticalCount = parseInt(mStats?.critical || 0, 10);
+      const highCount = parseInt(mStats?.high || 0, 10);
+      const adEventsCount = parseInt(mStats?.ad_events || 0, 10);
 
-      const statsRes = await req.queryTenant(
-        `SELECT 
-          COUNT(*) as total_recent,
-          SUM(CASE WHEN LOWER(severity) = 'critical' THEN 1 ELSE 0 END) as critical,
-          SUM(CASE WHEN LOWER(severity) = 'high' THEN 1 ELSE 0 END) as high,
-          SUM(CASE WHEN category IN ('DOMAIN','ADCS') OR tag ILIKE '%DCSYNC%' OR tag ILIKE '%KERBEROAST%' OR tag ILIKE '%SPRAY%' OR tag ILIKE '%NTLM-BRUTE%' THEN 1 ELSE 0 END) as ad_events
-         FROM events 
-         WHERE machine = $1 AND ts >= $2`,
-        [m.id, from]
-      );
-      const totalRecent = parseInt(statsRes.rows[0].total_recent || 0, 10);
-      const criticalCount = parseInt(statsRes.rows[0].critical || 0, 10);
-      const highCount = parseInt(statsRes.rows[0].high || 0, 10);
-      const adEventsCount = parseInt(statsRes.rows[0].ad_events || 0, 10);
+      const lastPolicyUpdate = policyMap.get(mKey) || 0;
 
-      const policyRes = await req.queryTenant('SELECT updated_at FROM policies WHERE machine=$1', [m.id]);
-      const lastPolicyUpdate = policyRes.rows.length ? policyRes.rows[0].updated_at : 0;
-      
       let pendingUpdates = false;
       if (lastPolicyUpdate > 0 && lastPolicyUpdate > lastSeenEpoch) {
         pendingUpdates = true;
@@ -137,9 +162,9 @@ async function getClients(req, res) {
       if (criticalCount > 0) riskScore += 30;
       if (highCount > 0) riskScore += 15;
       if (adEventsCount > 0) riskScore += 10;
-      if (m.os && m.os.toLowerCase().includes('windows 7')) riskScore += 20; 
-      if (!isOnline && (now - lastSeenEpoch) > 86400 * 7) riskScore += 10; 
-      
+      if (m.os && m.os.toLowerCase().includes('windows 7')) riskScore += 20;
+      if (!isOnline && (now - lastSeenEpoch) > 86400 * 7) riskScore += 10;
+
       const finalRisk = Math.min(riskScore, 100);
       const riskLabel = finalRisk >= 75 ? 'Critical' : finalRisk >= 50 ? 'High' : finalRisk >= 25 ? 'Medium' : 'Low';
       const statusCol = isOnline ? '#22c55e' : '#64748b';

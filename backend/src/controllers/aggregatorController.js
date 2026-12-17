@@ -35,6 +35,12 @@ const createAggregator = async (req, res) => {
     const tenantId = req.session?.tenant_id || req.tenantId || 'default';
     const dbName = `iochunt_agg_${safeName}`;
 
+    // Prevent cross-tenant aggregator hijacking by checking existing ownership before upsert
+    const existingAgg = await db.query('SELECT tenant_id FROM aggregators WHERE LOWER(name) = LOWER($1) LIMIT 1', [safeName]);
+    if (existingAgg.rows.length > 0 && existingAgg.rows[0].tenant_id && existingAgg.rows[0].tenant_id !== tenantId) {
+      return res.status(409).json({ error: 'Aggregator name is already registered to another tenant' });
+    }
+
     // Generate pairing code (valid for 48 hours)
     const pairingCode = 'PAIR-' + crypto.randomBytes(6).toString('hex').toUpperCase().match(/.{4}/g).join('-');
     const expires = new Date();
@@ -104,6 +110,12 @@ const generateCode = async (req, res) => {
       return res.status(400).json({ error: 'Aggregator name must be 3-63 characters containing only lowercase letters, numbers, and underscores' });
     }
 
+    const tenantId = req.session?.tenant_id || req.tenantId || 'default';
+    const existingAgg = await db.query('SELECT tenant_id FROM aggregators WHERE LOWER(name) = LOWER($1) LIMIT 1', [safeName]);
+    if (existingAgg.rows.length > 0 && existingAgg.rows[0].tenant_id && existingAgg.rows[0].tenant_id !== tenantId) {
+      return res.status(409).json({ error: 'Aggregator name belongs to another tenant' });
+    }
+
     // Ensure database exists
     const dbInfo = await createAggregatorDatabase(safeName);
 
@@ -111,7 +123,6 @@ const generateCode = async (req, res) => {
     const expires = new Date();
     expires.setHours(expires.getHours() + 24);
 
-    const tenantId = req.session?.tenant_id || req.tenantId || 'default';
     const defaultDbHost = process.env.DB_HOST || 'db';
     await db.query(`
       INSERT INTO aggregators (name, display_name, tenant_id, pairing_code_hash, pairing_expires, status, database_name, database_host, database_port)
@@ -268,8 +279,8 @@ const getAggregatorLogs = async (req, res) => {
 
     const agg = aggRes.rows[0];
     
-    // Security check: only allow viewing logs for aggregators belonging to this tenant
-    if (agg.tenant_id && agg.tenant_id !== tenantId) {
+    // Security check: fail-closed unless aggregator explicitly belongs to this tenant
+    if (!agg.tenant_id || agg.tenant_id !== tenantId) {
       return res.status(403).json({ error: 'Access denied: aggregator belongs to another tenant' });
     }
 
@@ -327,8 +338,8 @@ const deleteAggregator = async (req, res) => {
 
     const agg = aggRes.rows[0];
 
-    // Security check: only allow deleting aggregators belonging to this tenant
-    if (agg.tenant_id && agg.tenant_id !== tenantId) {
+    // Security check: fail-closed unless aggregator explicitly belongs to this tenant
+    if (!agg.tenant_id || agg.tenant_id !== tenantId) {
       return res.status(403).json({ error: 'Access denied: aggregator belongs to another tenant' });
     }
 

@@ -831,16 +831,27 @@ async function mfaVerify(req, res) {
 
     const plainMfaSecret = user.mfa_secret.startsWith('v1:') ? decryptText(user.mfa_secret) : user.mfa_secret;
     if (!verifyTOTP(plainMfaSecret, totpToken)) {
+      // Track failed attempts per MFA challenge token and revoke after 5 failures
+      const mfaFailMap = mfaVerify._failMap || (mfaVerify._failMap = new Map());
+      const fails = (mfaFailMap.get(rawToken) || 0) + 1;
+      if (fails >= 5) {
+        mfaFailMap.delete(rawToken);
+        await targetPool.query('DELETE FROM mfa_pending WHERE token=$1', [rawToken]).catch(() => {});
+        return res.status(401).json({ message: 'Too many invalid MFA codes. Please log in again.' });
+      }
+      mfaFailMap.set(rawToken, fails);
+
       logSecurityEvent({
         event: EVENTS.AUTH_MFA_FAILED,
         severity: SEVERITY.WARN,
         ip: (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown',
         user: user.username,
         tenant: pending?.tenant_id || tenantId || 'default',
-        detail: { reason: 'Invalid MFA code' }
+        detail: { reason: 'Invalid MFA code', attempt: fails }
       });
       return res.status(401).json({ message: 'Invalid MFA code. Please try again.' });
     }
+    if (mfaVerify._failMap) mfaVerify._failMap.delete(rawToken);
 
     // Cleanup pending challenge token
     await targetPool.query('DELETE FROM mfa_pending WHERE token=$1', [rawToken]);
@@ -986,6 +997,14 @@ async function me(req, res) {
 
 async function setupBranchNode(req, res) {
   try {
+    const appMode = require('../config/appMode');
+    const cfg = appMode.getConfig();
+    const callerRole = req.session?.role?.toUpperCase();
+    const isAdminSession = Boolean(req.session && (callerRole === 'ADMIN' || callerRole === 'SUPERADMIN'));
+    if (cfg.setupComplete && !isAdminSession) {
+      return res.status(403).json({ error: 'Setup is already completed. Administrator authentication required.' });
+    }
+
     let { central_url, username, password } = req.body || {};
     if (!central_url || !username || !password ||
         typeof central_url !== 'string' || typeof username !== 'string' || typeof password !== 'string') {

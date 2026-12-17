@@ -348,31 +348,30 @@ const updateRetentionPolicy = async (req, res) => {
       });
     } else {
       // ── Branch Aggregator Database Retention Policy ──
+      const tenantId = req.session?.tenant_id || req.tenantId || 'default';
       const aggRes = await db.query(
-        'SELECT id, name, display_name, retention_events_days, retention_fw_days FROM aggregators WHERE LOWER(name) = $1 LIMIT 1',
-        [target]
+        'SELECT id, name, display_name, retention_events_days, retention_fw_days FROM aggregators WHERE LOWER(name) = $1 AND tenant_id = $2 LIMIT 1',
+        [target, tenantId]
       ).catch(() => ({ rows: [] }));
 
-      let agg = aggRes.rows[0];
-      let finalEv = evDays !== null ? evDays : 30;
-      let finalFw = fwDays !== null ? fwDays : 30;
-
-      if (agg) {
-        const currentEv = agg.retention_events_days != null ? agg.retention_events_days : 30;
-        const currentFw = agg.retention_fw_days != null ? agg.retention_fw_days : 30;
-        finalEv = evDays !== null ? evDays : currentEv;
-        finalFw = fwDays !== null ? fwDays : currentFw;
-
-        // 1. Update central aggregators registry
-        await db.query(
-          'UPDATE aggregators SET retention_events_days = $1, retention_fw_days = $2 WHERE id = $3',
-          [finalEv, finalFw, agg.id]
-        );
+      const agg = aggRes.rows[0];
+      if (!agg) {
+        return res.status(404).json({ error: 'Target aggregator not found for this tenant' });
       }
+      const currentEv = agg.retention_events_days != null ? agg.retention_events_days : 30;
+      const currentFw = agg.retention_fw_days != null ? agg.retention_fw_days : 30;
+      const finalEv = evDays !== null ? evDays : currentEv;
+      const finalFw = fwDays !== null ? fwDays : currentFw;
+
+      // 1. Update central aggregators registry
+      await db.query(
+        'UPDATE aggregators SET retention_events_days = $1, retention_fw_days = $2 WHERE id = $3 AND tenant_id = $4',
+        [finalEv, finalFw, agg.id, tenantId]
+      );
 
       // 2. Synchronize to branch aggregator dedicated database settings table
       try {
-        const pool = agg ? getAggregatorPool(agg.name) : getDbForRequest(req);
+        const pool = getAggregatorPool(agg.name);
         await pool.query(`
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_events_days INTEGER DEFAULT 30;
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_fw_days INTEGER DEFAULT 30;
@@ -534,10 +533,13 @@ const purgeExpiredData = async (req, res) => {
       }
 
       const targetAgg = branchDbs.find(b => b.name.toLowerCase() === target || b.id.toString() === target);
-      const aggName = targetAgg?.name || target;
+      if (!targetAgg) {
+        return res.status(404).json({ error: 'Target aggregator not found for this tenant' });
+      }
+      const aggName = targetAgg.name;
 
       try {
-        const pool = targetAgg ? getAggregatorPool(targetAgg.name) : getDbForRequest(req);
+        const pool = getAggregatorPool(targetAgg.name);
 
         if (logType === 'events' || logType === 'all') {
           const evRes = await pool.query(
@@ -566,8 +568,8 @@ const purgeExpiredData = async (req, res) => {
 
       // Record cleanup statistics in central aggregators table for this branch
       await db.query(
-        'UPDATE aggregators SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE LOWER(name) = $2',
-        [deletedEvents + deletedFw, aggName.toLowerCase()]
+        'UPDATE aggregators SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = $2',
+        [deletedEvents + deletedFw, targetAgg.id]
       ).catch(() => {});
     }
 

@@ -22,13 +22,22 @@ function formatRemainingTime(ms) {
   }
 }
 
-// ── Login Rate Limiting ──────────────────────────────────────────
-// Handled strictly at the User-Account level in authController.js
-// (keyed by workspace:username) so one user failing attempts cannot lock out
-// other users in the same organization sharing a corporate NAT/proxy IP.
-// A pass-through stub is exported for backwards compatibility.
-const loginLimiter = (req, res, next) => next();
-loginLimiter.resetKey = () => {};
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { xForwardedForHeader: false },
+  handler: (req, res) => {
+    const resetTime = req.rateLimit?.resetTime ? new Date(req.rateLimit.resetTime).getTime() : (Date.now() + 15 * 60 * 1000);
+    const msRemaining = Math.max(1000, resetTime - Date.now());
+    const formatted = formatRemainingTime(msRemaining);
+    const retrySec = Math.ceil(msRemaining / 1000);
+    const errorMsg = `Too many login attempts from this IP. Please try again in ${formatted}.`;
+    res.setHeader('Retry-After', retrySec);
+    return res.status(429).json({ error: errorMsg, message: errorMsg, retryAfter: retrySec });
+  }
+});
 
 const mfaLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
@@ -84,9 +93,11 @@ const changePasswordLimiter = rateLimit({
   }
 });
 
+const { setupLimiter } = require('../middlewares/rateLimiters');
+
 // Public authentication routes
-router.post('/login', authController.login);
-router.post('/setup-branch', authController.setupBranchNode);
+router.post('/login', loginLimiter, authController.login);
+router.post('/setup-branch', setupLimiter, optionalSession, authController.setupBranchNode);
 router.post('/mfa/verify', mfaLimiter, authController.mfaVerify);
 
 // Protected authentication routes

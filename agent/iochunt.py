@@ -3,7 +3,7 @@
 IOC Hunt — Linux/Ubuntu Security Agent v2 (Enhanced)
 """
 
-import os, sys, re, time, json, hashlib, socket, threading, subprocess
+import os, sys, re, time, json, hashlib, socket, threading, subprocess, random
 import logging, signal, struct, fcntl, glob, stat, ipaddress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -371,6 +371,10 @@ def _flush_ship_queue():
                     log(f"[CENTRAL-ERR] HTTP 401 Unauthorized: Invalid agent key")
                 else:
                     log(f"[CENTRAL-ERR] HTTP {resp.status_code}: {resp.text[:200]}")
+                    if resp.status_code == 429 or resp.status_code >= 500:
+                        with _ship_queue_lock:
+                            _ship_queue[:0] = batch[i:]
+                        break
         except Exception as ex:
             log(f"[CENTRAL-SHIP-ERR] {ex}")
             with _ship_queue_lock:
@@ -379,8 +383,9 @@ def _flush_ship_queue():
 
 def start_central_shipper():
     def _loop():
+        time.sleep(random.uniform(0, 15))
         while True:
-            time.sleep(60)
+            time.sleep(60 + random.uniform(-5, 5))
             try:
                 _flush_ship_queue()
             except Exception as ex:

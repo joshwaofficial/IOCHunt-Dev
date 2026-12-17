@@ -114,8 +114,11 @@ const globalApiLimiter = rateLimit({
   legacyHeaders: false,
   validate: { xForwardedForHeader: false },
   skip: (req) => {
-    // Skip rate limiting for agent pipeline and health/heartbeat routes
-    return AGENT_PATH_PREFIXES.some((prefix) => req.path.startsWith(prefix));
+    // Skip rate limiting for agent pipeline and health/heartbeat routes.
+    // globalApiLimiter is mounted at '/api', so req.path has '/api' stripped;
+    // check the full path via req.originalUrl (falling back to baseUrl + path).
+    const fullPath = (req.originalUrl || `${req.baseUrl || ''}${req.path || ''}`).split('?')[0];
+    return AGENT_PATH_PREFIXES.some((prefix) => fullPath.startsWith(prefix));
   },
   handler: rateLimitHandler('Too many requests. Please slow down'),
 });

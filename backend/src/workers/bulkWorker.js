@@ -111,7 +111,7 @@ async function processBatch(streamKey, messages) {
       // Determine event type based on streamKey and payload fields
       if (streamKey === 'ingest:syslog' || (payload.src_ip && payload.action && (payload.dst_ip || payload.devname || payload.proto))) {
         tenantGroups[tenantId].fw_events.push(payload);
-      } else if (payload.os || payload.first_seen) {
+      } else if (payload._type === 'agent_heartbeat' || payload.os || payload.first_seen) {
         tenantGroups[tenantId].machines.push(payload);
       } else {
         tenantGroups[tenantId].events.push(payload);
@@ -122,13 +122,14 @@ async function processBatch(streamKey, messages) {
     }
   }
 
-  const { isOnPrem } = require('../config/appMode');
+  const { isOnPrem, isAggregator } = require('../config/appMode');
   const db = require('../config/db');
+  const aggMode = isAggregator();
 
   // Insert into tenant databases
   for (const [tenantId, data] of Object.entries(tenantGroups)) {
     let pool;
-    if (isOnPrem()) {
+    if (aggMode || isOnPrem() || tenantId === 'default' || tenantId === 'iochunt-default') {
       pool = db;
     } else {
       try {
@@ -194,7 +195,8 @@ async function processBatch(streamKey, messages) {
           }
 
           event.severity = sev; // Store computed severity back on event object
-          eventValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+          const isForwarded = event.is_forwarded !== undefined ? Boolean(event.is_forwarded) : !aggMode;
+          eventValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
           eventParams.push(
             event.aggregator_name || 'syslog',
             event.machine || 'unknown',
@@ -205,11 +207,12 @@ async function processBatch(streamKey, messages) {
             event.message || '',
             event.ts || new Date(),
             Boolean(event.is_noise),
-            Boolean(event.is_alert)
+            Boolean(event.is_alert),
+            isForwarded
           );
         }
         await client.query(`
-          INSERT INTO events (aggregator_name, machine, label, tag, severity, category, message, ts, is_noise, is_alert)
+          INSERT INTO events (aggregator_name, machine, label, tag, severity, category, message, ts, is_noise, is_alert, is_forwarded)
           VALUES ${eventValues.join(', ')}
         `, eventParams);
       }
@@ -298,13 +301,75 @@ async function processBatch(streamKey, messages) {
       }
 
       if (data.machines && data.machines.length > 0) {
-        for (const m of data.machines) {
-          const firstSeenStr = toUtcSql(m.first_seen);
-          const lastSeenStr = toUtcSql(m.last_seen);
+        const hbMap = new Map();
+        const snapMap = new Map();
 
+        for (const m of data.machines) {
+          if (m._type === 'agent_heartbeat') {
+            const id = m.id || m.name;
+            if (!id) continue;
+            const prev = hbMap.get(id);
+            hbMap.set(id, {
+              id,
+              aggregator_name: m.aggregator_name || 'direct',
+              name: m.name || id,
+              label: m.label || m.name || id,
+              event_count_delta: (prev ? prev.event_count_delta : 0) + (m.event_count_delta || 0),
+              ip: m.ip || prev?.ip || ''
+            });
+          } else {
+            const id = m.id || m.name || m.ip;
+            if (!id) continue;
+            const prev = snapMap.get(id);
+            const firstSeenStr = toUtcSql(m.first_seen);
+            const lastSeenStr = toUtcSql(m.last_seen);
+            snapMap.set(id, {
+              id,
+              aggregator_name: m.aggregator_name || 'syslog',
+              name: m.name || id,
+              label: m.label || m.name || id,
+              first_seen: prev && prev.first_seen < firstSeenStr ? prev.first_seen : firstSeenStr,
+              last_seen: prev && prev.last_seen > lastSeenStr ? prev.last_seen : lastSeenStr,
+              os: m.os || prev?.os || 'unknown',
+              ip: m.ip || prev?.ip || '',
+              user: m.user || prev?.user || 'system',
+              event_count: Math.max(prev ? prev.event_count : 1, m.event_count || 1)
+            });
+          }
+        }
+
+        const hbRows = Array.from(hbMap.values());
+        if (hbRows.length > 0) {
+          const vals = [];
+          const params = [];
+          let pIdx = 1;
+          for (const m of hbRows) {
+            vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, NOW(), $${pIdx++}, $${pIdx++})`);
+            params.push(m.id, m.aggregator_name, m.name, m.label, m.event_count_delta, m.ip);
+          }
+          await client.query(`
+            INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
+            VALUES ${vals.join(', ')}
+            ON CONFLICT (id) DO UPDATE SET
+              label       = EXCLUDED.label,
+              last_seen   = NOW(),
+              event_count = machines.event_count + EXCLUDED.event_count,
+              ip          = EXCLUDED.ip
+          `, params);
+        }
+
+        const snapRows = Array.from(snapMap.values());
+        if (snapRows.length > 0) {
+          const vals = [];
+          const params = [];
+          let pIdx = 1;
+          for (const m of snapRows) {
+            vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+            params.push(m.id, m.aggregator_name, m.name, m.label, m.first_seen, m.last_seen, m.os, m.ip, m.user, m.event_count);
+          }
           await client.query(`
             INSERT INTO machines (id, aggregator_name, name, label, first_seen, last_seen, os, ip, "user", event_count)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ${vals.join(', ')}
             ON CONFLICT (id) DO UPDATE SET
               aggregator_name = EXCLUDED.aggregator_name,
               last_seen = EXCLUDED.last_seen,
@@ -312,24 +377,20 @@ async function processBatch(streamKey, messages) {
               "user" = EXCLUDED."user",
               label = EXCLUDED.label,
               event_count = GREATEST(machines.event_count, EXCLUDED.event_count)
-          `, [
-            m.id || m.name || m.ip,
-            m.aggregator_name || 'syslog',
-            m.name || m.id || m.ip,
-            m.label || m.name || m.id || m.ip,
-            firstSeenStr,
-            lastSeenStr,
-            m.os || 'unknown',
-            m.ip || '',
-            m.user || 'system',
-            m.event_count || 1
-          ]);
+          `, params);
         }
       }
 
       await client.query('COMMIT');
       if (Array.isArray(data.msgIds)) {
         ackedMessageIds.push(...data.msgIds);
+      }
+
+      if (aggMode && data.events.length > 0) {
+        try {
+          const syncService = require('../modules/aggregator/services/syncService');
+          syncService.triggerSync();
+        } catch (_) {}
       }
 
       // Buffer critical severity logs for SOC email notification background worker
@@ -363,44 +424,70 @@ async function processBatch(streamKey, messages) {
     }
   }
 
-  // Acknowledge ONLY successfully committed (or unparseable) messages so failed batches are never lost
+  // Acknowledge and delete ONLY successfully committed (or unparseable) messages so failed batches are never lost
+  // and processed entries do not accumulate indefinitely in Redis RAM.
   if (ackedMessageIds.length > 0) {
     await redis.xack(streamKey, CONSUMER_GROUP, ...ackedMessageIds);
+    await redis.xdel(streamKey, ...ackedMessageIds);
   }
 }
+
+let isShuttingDown = false;
+let activeLoopPromise = null;
 
 async function startWorker() {
   await initGroups();
   console.log(`[BulkWorker] Started consumer ${CONSUMER_NAME}`);
 
-  while (true) {
-    try {
-      // Read up to 100 messages from each stream, blocking for up to 5 seconds
-      const streamsArgs = [];
-      STREAM_KEYS.forEach(k => streamsArgs.push(k));
-      STREAM_KEYS.forEach(() => streamsArgs.push('>')); // '>' means messages never delivered to other consumers in group
+  activeLoopPromise = (async () => {
+    while (!isShuttingDown) {
+      try {
+        // Read up to 100 messages from each stream, blocking for up to 5 seconds
+        const streamsArgs = [];
+        STREAM_KEYS.forEach(k => streamsArgs.push(k));
+        STREAM_KEYS.forEach(() => streamsArgs.push('>')); // '>' means messages never delivered to other consumers in group
 
-      const result = await redis.xreadgroup(
-        'GROUP', CONSUMER_GROUP, CONSUMER_NAME,
-        'COUNT', 100,
-        'BLOCK', 5000,
-        'STREAMS',
-        ...streamsArgs
-      );
+        const result = await redis.xreadgroup(
+          'GROUP', CONSUMER_GROUP, CONSUMER_NAME,
+          'COUNT', 100,
+          'BLOCK', 5000,
+          'STREAMS',
+          ...streamsArgs
+        );
 
-      if (result) {
-        for (const [streamKey, messages] of result) {
-          await processBatch(streamKey, messages);
+        if (result) {
+          for (const [streamKey, messages] of result) {
+            await processBatch(streamKey, messages);
+          }
         }
+      } catch (err) {
+        if (isShuttingDown) break;
+        console.error('[BulkWorker] Read error:', err.message);
+        await new Promise(resolve => setTimeout(resolve, 3000));
       }
-    } catch (err) {
-      console.error('[BulkWorker] Read error:', err.message);
-      await new Promise(resolve => setTimeout(resolve, 3000));
     }
+  })();
+
+  await activeLoopPromise;
+}
+
+async function stopWorker() {
+  isShuttingDown = true;
+  try {
+    if (activeLoopPromise) {
+      await Promise.race([
+        activeLoopPromise,
+        new Promise((resolve) => setTimeout(resolve, 6000))
+      ]);
+    }
+  } finally {
+    try { await redis.quit(); } catch (_) { try { redis.disconnect(); } catch (_) {} }
   }
 }
 
 module.exports = {
   startWorker,
-  reloadThreatCache
+  stopWorker,
+  reloadThreatCache,
+  processBatch
 };

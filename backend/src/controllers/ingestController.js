@@ -126,24 +126,49 @@ const batchIngest = async (req, res) => {
       })));
     }
 
-    // 5.5 Process machine policies (current_json from agent)
-    // Kept synchronous as it requires updating the policy DB table and we want it immediately applied
+    // 5.5 Process machine policies (current_json from agent) in a single batched upsert
     if (data.policies && data.policies.length > 0) {
       const tenantPool = await req.getTenantPool();
       const client = await tenantPool.connect();
       try {
         await client.query('BEGIN');
-        for (const p of data.policies) {
-          const existingRes = await client.query('SELECT machine FROM policies WHERE LOWER(machine) = LOWER($1) LIMIT 1', [p.machine]);
-          const targetMachine = existingRes.rows[0]?.machine || p.machine;
+        const existingPoliciesRes = await client.query('SELECT machine FROM policies');
+        const existingMachineMap = new Map();
+        for (const row of existingPoliciesRes.rows) {
+          if (row.machine) {
+            existingMachineMap.set(row.machine.toLowerCase(), row.machine);
+          }
+        }
 
+        const dedupedPolicies = new Map();
+        for (const p of data.policies) {
+          if (!p || !p.machine) continue;
+          const canonical = existingMachineMap.get(String(p.machine).toLowerCase()) || p.machine;
+          dedupedPolicies.set(canonical, {
+            machine: canonical,
+            current_json: p.current_json,
+            applied_at: p.applied_at
+          });
+        }
+
+        const policyRows = Array.from(dedupedPolicies.values());
+        const CHUNK_SIZE = 1000;
+        for (let i = 0; i < policyRows.length; i += CHUNK_SIZE) {
+          const slice = policyRows.slice(i, i + CHUNK_SIZE);
+          const vals = [];
+          const params = [];
+          let pIdx = 1;
+          for (const p of slice) {
+            vals.push(`($${pIdx++}, '{}', $${pIdx++}, $${pIdx++})`);
+            params.push(p.machine, p.current_json, p.applied_at);
+          }
           await client.query(`
             INSERT INTO policies (machine, policy_json, current_json, applied_at)
-            VALUES ($1, '{}', $2, $3)
+            VALUES ${vals.join(', ')}
             ON CONFLICT (machine) DO UPDATE SET
               current_json = EXCLUDED.current_json,
               applied_at = CASE WHEN COALESCE(policies.updated_at, 0) > COALESCE(EXCLUDED.applied_at, 0) THEN policies.applied_at ELSE EXCLUDED.applied_at END
-          `, [targetMachine, p.current_json, p.applied_at]);
+          `, params);
         }
         await client.query('COMMIT');
       } catch (err) {

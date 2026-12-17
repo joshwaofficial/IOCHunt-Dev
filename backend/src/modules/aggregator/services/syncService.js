@@ -224,10 +224,27 @@ function triggerSync() {
   }, DEBOUNCE_DELAY_MS);
 }
 
+let syncIntervalHandle = null;
+
 function startSyncService() {
   console.log('[SyncService] Starting background log forwarding queue & 10s sweeper...');
-  setInterval(syncQueueToCentral, SYNC_INTERVAL_MS);
+  syncIntervalHandle = setInterval(syncQueueToCentral, SYNC_INTERVAL_MS);
   setTimeout(syncQueueToCentral, 2000);
 }
 
-module.exports = { startSyncService, triggerSync, syncQueueToCentral };
+async function stopSyncService() {
+  if (syncIntervalHandle) {
+    clearInterval(syncIntervalHandle);
+    syncIntervalHandle = null;
+  }
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  const deadline = Date.now() + 8000;
+  while (isSyncing && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+module.exports = { startSyncService, stopSyncService, triggerSync, syncQueueToCentral };

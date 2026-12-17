@@ -63,7 +63,7 @@ async function requireAggregator(req, res, next) {
   }
 
   const role = session?.role?.toUpperCase();
-  if (session?.aggregator_name || role === 'AGGREGATOR_ADMIN' || role === 'ADMIN' || role === 'SUPERADMIN') {
+  if (session?.aggregator_name || role === 'AGGREGATOR_ADMIN') {
     return next();
   }
 

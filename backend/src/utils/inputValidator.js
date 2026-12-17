@@ -147,20 +147,55 @@ function isValidSafeUrl(urlString) {
 
   try {
     const parsed = new URL(trimmed);
-    const hostname = parsed.hostname.toLowerCase();
+    const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
 
-    // SSRF Protections
-    // 1. Reject AWS/GCP/Azure link-local metadata IP
-    if (hostname === '169.254.169.254' || hostname.startsWith('169.254.')) {
-      return false;
-    }
-    // 2. Reject metadata domain names
-    if (hostname === 'metadata.google.internal' || hostname.endsWith('.metadata.google.internal')) {
-      return false;
-    }
-    // 3. Reject invalid or blank hostname
     if (!hostname || hostname.includes(' ') || hostname.includes('\0')) {
       return false;
+    }
+
+    // Reject loopback, unspecified, and internal Docker service hostnames
+    if (
+      hostname === 'localhost' ||
+      hostname.endsWith('.localhost') ||
+      hostname === '0.0.0.0' ||
+      hostname === '::' ||
+      hostname === '::1' ||
+      hostname === 'db' ||
+      hostname === 'redis' ||
+      hostname === 'app' ||
+      hostname === 'nginx' ||
+      hostname === 'super_admin' ||
+      hostname === 'super-admin'
+    ) {
+      return false;
+    }
+
+    // Reject link-local / cloud metadata IPs & domains and IPv6 ULA / mapped addresses
+    if (
+      hostname === '169.254.169.254' ||
+      hostname.startsWith('169.254.') ||
+      hostname.startsWith('127.') ||
+      hostname.startsWith('::ffff:') ||
+      hostname.startsWith('fe80:') ||
+      hostname.startsWith('fc') ||
+      hostname.startsWith('fd') ||
+      hostname === 'metadata.google.internal' ||
+      hostname.endsWith('.metadata.google.internal')
+    ) {
+      return false;
+    }
+
+    // Reject RFC1918 private IPs in cloud mode unless explicitly permitted
+    const allowPrivate = process.env.ALLOW_PRIVATE_CENTRAL_URL === 'true' ||
+      (process.env.DEPLOYMENT_MODE || '').toLowerCase() !== 'cloud';
+    if (!allowPrivate) {
+      if (
+        hostname.startsWith('10.') ||
+        hostname.startsWith('192.168.') ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
+      ) {
+        return false;
+      }
     }
 
     return true;

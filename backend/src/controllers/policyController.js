@@ -289,10 +289,10 @@ async function setMachinePolicy(req, res) {
     if (appMode.isAggregator()) {
       return res.status(403).json({ error: 'Policies are managed centrally. This instance is read-only.' });
     }
-    if (req.isAgentKey) {
-      return res.status(403).json({ error: 'Forbidden: Agents cannot modify policies' });
+    if (!req.session || req.isAgentKey || req.authType === 'tenant_agent' || req.authType === 'aggregator_agent') {
+      return res.status(403).json({ error: 'Forbidden: Authenticated user session required to modify policies' });
     }
-    if (req.session && !isRoleAboveOrEqual(req.session.role, 'ADMIN')) {
+    if (!isRoleAboveOrEqual(req.session.role, 'ADMIN')) {
       return res.status(403).json({ error: 'Forbidden: Admin privileges required to modify policies' });
     }
     const rawMachine = req.params.machine;
@@ -447,8 +447,8 @@ async function ackMachinePolicy(req, res) {
 
 async function getAllPolicies(req, res) {
   try {
-    if (req.isAgentKey) {
-      return res.status(403).json({ error: 'Forbidden: Agents cannot list all fleet policies' });
+    if (!req.session || req.isAgentKey || req.authType === 'tenant_agent' || req.authType === 'aggregator_agent') {
+      return res.status(403).json({ error: 'Forbidden: Authenticated user session required to list all fleet policies' });
     }
     const rowsRes = await req.queryTenant('SELECT * FROM policies ORDER BY updated_at DESC');
     res.json(rowsRes.rows.map(r => ({ ...r, policy: JSON.parse(r.policy_json || '{}') })));

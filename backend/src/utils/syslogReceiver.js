@@ -112,7 +112,21 @@ async function initSyslogReceiver() {
   }
 }
 
+async function closeSyslogReceiver() {
+  for (const [port, listener] of activeListeners.entries()) {
+    await new Promise((resolve) => {
+      try {
+        listener.close(() => resolve());
+      } catch (_) {
+        resolve();
+      }
+    });
+    activeListeners.delete(port);
+  }
+}
+
 module.exports = {
   initSyslogReceiver,
-  startListenerOnPort
+  startListenerOnPort,
+  closeSyslogReceiver
 };
