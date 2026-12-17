@@ -49,7 +49,7 @@ function startListenerOnPort(port, tenantId) {
         } catch (e) {
           console.warn(`[SYSLOG] Redis stream publish error on port ${p}, falling back to direct DB insert:`, e.message);
           try {
-            await batchIngestFw(rows);
+            await batchIngestFw(rows, tenantId);
           } catch (dbErr) {
             console.error(`[SYSLOG] Direct DB insert failed:`, dbErr.message);
           }

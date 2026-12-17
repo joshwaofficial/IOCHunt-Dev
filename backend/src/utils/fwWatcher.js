@@ -15,17 +15,43 @@ const updateSourceSql = `
   UPDATE fw_sources SET last_size=$1, last_read=$2, lines_ingested=lines_ingested+$3 WHERE id=$4
 `;
 
-async function batchIngestFw(rows) {
-  const client = await db.connect();
+async function batchIngestFw(rows, tenantId = null) {
+  if (!rows || rows.length === 0) return;
+
+  let pool = db;
+  try {
+    const appMode = require('../config/appMode');
+    if (!appMode.isAggregator() && !appMode.isOnPrem() && tenantId && tenantId !== 'default' && tenantId !== 'iochunt-default') {
+      const tenantDbManager = require('../config/tenantDbManager');
+      pool = await tenantDbManager.getTenantPool(tenantId);
+    }
+  } catch (_) {}
+
+  const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    for (const r of rows) {
-      await client.query(insertFwEventSql, [
-        r.ts, r.devname, r.src_ip, r.src_port, r.dst_ip, r.dst_port, r.action, r.service, r.policy,
-        r.proto, r.src_country, r.dst_country, r.sent_bytes, r.rcv_bytes, r.duration, r.session_id, r.severity, r.raw,
-        r.fw_user || '', r.fw_ui || '', r.msg || '', r.subtype || '', r.log_type || '',
-        r.cfgpath || '', r.cfgobj || '', r.cfgattr || '', r.logdesc || ''
-      ]);
+    const CHUNK_SIZE = 1000;
+    for (let i = 0; i < rows.length; i += CHUNK_SIZE) {
+      const slice = rows.slice(i, i + CHUNK_SIZE);
+      const vals = [];
+      const params = [];
+      let pIdx = 1;
+      for (const r of slice) {
+        vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+        params.push(
+          r.ts, r.devname, r.src_ip, r.src_port, r.dst_ip, r.dst_port, r.action, r.service, r.policy,
+          r.proto, r.src_country, r.dst_country, r.sent_bytes, r.rcv_bytes, r.duration, r.session_id, r.severity, r.raw,
+          r.fw_user || '', r.fw_ui || '', r.msg || '', r.subtype || '', r.log_type || '',
+          r.cfgpath || '', r.cfgobj || '', r.cfgattr || '', r.logdesc || ''
+        );
+      }
+      await client.query(`
+        INSERT INTO fw_events (
+          ts, devname, src_ip, src_port, dst_ip, dst_port, action, service, policy,
+          proto, src_country, dst_country, sent_bytes, rcv_bytes, duration, session_id, severity, raw,
+          fw_user, fw_ui, msg, subtype, log_type, cfgpath, cfgobj, cfgattr, logdesc
+        ) VALUES ${vals.join(', ')}
+      `, params);
     }
     await client.query('COMMIT');
   } catch (err) {

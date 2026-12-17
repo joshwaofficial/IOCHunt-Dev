@@ -46,29 +46,44 @@ async function runCentralRetentionPurge() {
             tFwDays = parseInt(tSettings.rows[0].retention_fw_days ?? tBase, 10);
           }
 
+const RETENTION_BATCH_SIZE = 10000;
+
+async function batchedDelete(pool, sqlWithLimit, params) {
+  let total = 0;
+  while (true) {
+    const res = await pool.query(sqlWithLimit, [...params, RETENTION_BATCH_SIZE]);
+    const deleted = res.rowCount || 0;
+    total += deleted;
+    if (deleted < RETENTION_BATCH_SIZE) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return total;
+}
+
           if (tEvDays <= 0 && tFwDays <= 0) continue;
 
-          const tEv = tEvDays > 0
-            ? await tPool.query("DELETE FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1)", [tEvDays])
-            : { rowCount: 0 };
-          const tFw = tFwDays > 0
-            ? await tPool.query("DELETE FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1)", [tFwDays])
-            : { rowCount: 0 };
+          const tEvCount = tEvDays > 0
+            ? await batchedDelete(tPool, "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)", [tEvDays])
+            : 0;
+          const tFwCount = tFwDays > 0
+            ? await batchedDelete(tPool, "DELETE FROM fw_events WHERE id IN (SELECT id FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)", [tFwDays])
+            : 0;
           if (tFwDays > 0) {
-            await tPool.query(
-              "DELETE FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
+            await batchedDelete(
+              tPool,
+              "DELETE FROM threat_retrohunt_matches WHERE id IN (SELECT id FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)",
               [tFwDays]
-            ).catch(() => {});
+            ).catch(() => 0);
           }
 
-          const tDeleted = (tEv.rowCount || 0) + (tFw.rowCount || 0);
+          const tDeleted = tEvCount + tFwCount;
           await tPool.query(
             'UPDATE settings SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = 1',
             [tDeleted]
           ).catch(() => {});
 
-          totalDeletedEvents += tEv.rowCount || 0;
-          totalDeletedFw += tFw.rowCount || 0;
+          totalDeletedEvents += tEvCount;
+          totalDeletedFw += tFwCount;
         } catch (tErr) {
           // Skip if tenant DB offline
         }
@@ -79,20 +94,23 @@ async function runCentralRetentionPurge() {
 
     // Also purge central DB if standalone/on-prem
     try {
-      const defEv = await db.query(
-        "DELETE FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
+      const defEvCount = await batchedDelete(
+        db,
+        "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)",
         [evDays]
       );
-      const defFw = await db.query(
-        "DELETE FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
+      const defFwCount = await batchedDelete(
+        db,
+        "DELETE FROM fw_events WHERE id IN (SELECT id FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)",
         [fwDays]
       );
-      await db.query(
-        "DELETE FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
+      await batchedDelete(
+        db,
+        "DELETE FROM threat_retrohunt_matches WHERE id IN (SELECT id FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)",
         [fwDays]
-      ).catch(() => {});
-      totalDeletedEvents += defEv.rowCount || 0;
-      totalDeletedFw += defFw.rowCount || 0;
+      ).catch(() => 0);
+      totalDeletedEvents += defEvCount;
+      totalDeletedFw += defFwCount;
     } catch (e) {
       // Ignore if table not present in control plane
     }
@@ -107,13 +125,13 @@ async function runCentralRetentionPurge() {
           const aEvDays = parseInt(agg.retention_events_days || evDays, 10);
           const aFwDays = parseInt(agg.retention_fw_days || fwDays, 10);
           const pool = getAggregatorPool(agg.name);
-          const [aEv, aFw] = await Promise.all([
-            pool.query("DELETE FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1)", [aEvDays]),
-            pool.query("DELETE FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1)", [aFwDays])
+          const [aEvCount, aFwCount] = await Promise.all([
+            batchedDelete(pool, "DELETE FROM events WHERE id IN (SELECT id FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)", [aEvDays]),
+            batchedDelete(pool, "DELETE FROM fw_events WHERE id IN (SELECT id FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1) LIMIT $2)", [aFwDays])
           ]);
-          const aggDeleted = (aEv.rowCount || 0) + (aFw.rowCount || 0);
-          totalDeletedEvents += aEv.rowCount || 0;
-          totalDeletedFw += aFw.rowCount || 0;
+          const aggDeleted = aEvCount + aFwCount;
+          totalDeletedEvents += aEvCount;
+          totalDeletedFw += aFwCount;
 
           // Record last cleanup statistics strictly for this branch aggregator
           await db.query(

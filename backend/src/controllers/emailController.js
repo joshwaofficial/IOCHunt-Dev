@@ -348,7 +348,8 @@ exports.previewPdf = async (req, res) => {
     return res.status(403).json({ error: 'Email reporting is only available on Central Server' });
   }
   try {
-    const period = (req.query.period || 'daily').toLowerCase();
+    const rawPeriod = (req.query.period || 'daily').toLowerCase();
+    const period = rawPeriod.replace(/[^a-z0-9_-]/g, '') || 'daily';
     const q = req.queryTenant || req.queryControlPlane;
 
     const { pdfBuffer } = await buildReportDataAndPdf({

@@ -21,8 +21,8 @@ router.post('/pair', aggregatorPairLimiter, aggregatorController.pair);
 // Admin listing aggregators & health
 router.get('/', requireSession, requireAdmin, aggregatorController.getAggregators);
 
-// View logs for a specific aggregator
-router.get('/:id/logs', requireSession, aggregatorController.getAggregatorLogs);
+// View logs for a specific aggregator (Admin only)
+router.get('/:id/logs', requireSession, requireAdmin, aggregatorController.getAggregatorLogs);
 
 // Admin deleting aggregator
 router.delete('/:id', requireSession, requireAdmin, aggregatorController.deleteAggregator);

@@ -24,27 +24,48 @@ async function cleanOldEvents() {
     if (evDays <= 0 && fwDays <= 0) return;
 
     console.log(`[RetentionService] Cleaning up local events (Events: ${evDays}d, Firewall: ${fwDays}d)...`);
-    
+
+    const BATCH_SIZE = 10000;
+    const batchedDelete = async (sql, days) => {
+      let total = 0;
+      while (true) {
+        const result = await db.query(sql, [days, BATCH_SIZE]);
+        const deleted = result.rowCount || 0;
+        total += deleted;
+        if (deleted < BATCH_SIZE) break;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return total;
+    };
+
     // Only delete events that have successfully been forwarded
-    const res = await db.query(`
-      DELETE FROM events 
-      WHERE ts::timestamp < (NOW() - INTERVAL '1 day' * $1)
-      AND (is_forwarded = TRUE OR is_forwarded IS NULL)
-    `, [evDays]);
+    const deletedEvents = await batchedDelete(`
+      DELETE FROM events
+      WHERE id IN (
+        SELECT id FROM events
+        WHERE ts::timestamp < (NOW() - INTERVAL '1 day' * $1)
+        AND (is_forwarded = TRUE OR is_forwarded IS NULL)
+        LIMIT $2
+      )
+    `, evDays);
 
-    const fwRes = await db.query(`
-      DELETE FROM fw_events 
-      WHERE ts::timestamp < (NOW() - INTERVAL '1 day' * $1)
-      AND (is_forwarded = TRUE OR is_forwarded IS NULL)
-    `, [fwDays]).catch(() => ({ rowCount: 0 }));
+    const deletedFw = await batchedDelete(`
+      DELETE FROM fw_events
+      WHERE id IN (
+        SELECT id FROM fw_events
+        WHERE ts::timestamp < (NOW() - INTERVAL '1 day' * $1)
+        AND (is_forwarded = TRUE OR is_forwarded IS NULL)
+        LIMIT $2
+      )
+    `, fwDays).catch(() => 0);
 
-    const totalCleaned = (res.rowCount || 0) + (fwRes.rowCount || 0);
+    const totalCleaned = deletedEvents + deletedFw;
     if (totalCleaned > 0) {
       await db.query(
         'UPDATE settings SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = 1',
         [totalCleaned]
       ).catch(() => {});
-      console.log(`[RetentionService] Deleted ${totalCleaned} old forwarded records (${res.rowCount || 0} events, ${fwRes.rowCount || 0} firewall) from local database.`);
+      console.log(`[RetentionService] Deleted ${totalCleaned} old forwarded records (${deletedEvents} events, ${deletedFw} firewall) from local database.`);
     }
   } catch (error) {
     console.error('[RetentionService] Failed to clean up old events:', error.message);

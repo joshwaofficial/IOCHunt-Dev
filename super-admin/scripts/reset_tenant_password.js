@@ -29,6 +29,16 @@ function decryptPassword(encryptedText) {
   }
   try {
     const key = Buffer.from(keyHex, 'hex');
+    if (encryptedText.startsWith('v1:')) {
+      const parts = encryptedText.split(':');
+      if (parts.length !== 4) return encryptedText;
+      const iv = Buffer.from(parts[1], 'hex');
+      const authTag = Buffer.from(parts[2], 'hex');
+      const ciphertext = Buffer.from(parts[3], 'hex');
+      const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
+      decipher.setAuthTag(authTag);
+      return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
+    }
     const parts = encryptedText.split(':');
     const iv = Buffer.from(parts.shift(), 'hex');
     const encrypted = parts.join(':');

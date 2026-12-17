@@ -209,6 +209,11 @@ function getTableSchemaSQL() {
       logdesc VARCHAR(500) DEFAULT ''
     );
     CREATE INDEX IF NOT EXISTS idx_fw_events_unforwarded ON fw_events (id) WHERE is_forwarded = FALSE;
+    CREATE INDEX IF NOT EXISTS idx_fw_events_src_ip ON fw_events (src_ip, ts DESC);
+    CREATE INDEX IF NOT EXISTS idx_fw_events_devname ON fw_events (devname, ts DESC);
+    CREATE INDEX IF NOT EXISTS idx_fw_events_action ON fw_events (action);
+    CREATE INDEX IF NOT EXISTS idx_fw_events_severity ON fw_events (severity);
+    CREATE INDEX IF NOT EXISTS idx_fw_events_aggregator ON fw_events (aggregator_name);
 
     CREATE TABLE IF NOT EXISTS fw_sources (
       id SERIAL PRIMARY KEY,
@@ -271,6 +276,9 @@ function getTableSchemaSQL() {
       closed_at BIGINT,
       source_chain_id VARCHAR(255)
     );
+    CREATE INDEX IF NOT EXISTS idx_incidents_status ON incidents (status);
+    CREATE INDEX IF NOT EXISTS idx_incidents_priority ON incidents (priority);
+    CREATE INDEX IF NOT EXISTS idx_incidents_created_at ON incidents (created_at DESC);
 
     CREATE TABLE IF NOT EXISTS incident_notes (
       id SERIAL PRIMARY KEY,
@@ -280,6 +288,7 @@ function getTableSchemaSQL() {
       created_at BIGINT DEFAULT EXTRACT(EPOCH FROM NOW()),
       note_type VARCHAR(50) DEFAULT 'comment'
     );
+    CREATE INDEX IF NOT EXISTS idx_incident_notes_incident_id ON incident_notes (incident_id);
 
     CREATE TABLE IF NOT EXISTS incident_events (
       id SERIAL PRIMARY KEY,

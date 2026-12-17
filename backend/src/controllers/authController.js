@@ -40,23 +40,12 @@ function validatePasswordStrength(password) {
   return null;
 }
 
-// Helper to decrypt AES-256-CBC
+// Helper to decrypt AES-256-GCM (v1:) and legacy AES-256-CBC
 function decryptData(encryptedString) {
   if (!encryptedString || typeof encryptedString !== 'string') return null;
-  const parts = encryptedString.split(':');
-  if (parts.length !== 2) return encryptedString;
-  
-  const keyHex = process.env.ENCRYPTION_KEY;
-  if (!keyHex) return encryptedString;
-  
   try {
-    const iv = Buffer.from(parts[0], 'hex');
-    const encryptedText = Buffer.from(parts[1], 'hex');
-    const key = Buffer.from(keyHex, 'hex');
-    const decipher = crypto.createDecipheriv('aes-256-cbc', key, iv);
-    let decrypted = decipher.update(encryptedText, undefined, 'utf8');
-    decrypted += decipher.final('utf8');
-    return decrypted;
+    const { decryptText } = require('../utils/cryptoHelper');
+    return decryptText(encryptedString);
   } catch (err) {
     console.error('[Decrypt] Error decrypting API key:', err.message);
     return null;

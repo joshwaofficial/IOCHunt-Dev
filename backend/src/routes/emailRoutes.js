@@ -13,10 +13,10 @@ router.post('/config', requireAdmin, emailController.updateSmtpConfig);
 router.patch('/config/enabled', requireAdmin, emailController.toggleSmtpEnabled);
 router.post('/test', requireAdmin, emailController.testSmtp);
 
-// Email Schedules (Admin only for modifications)
-router.get('/preview-pdf', emailController.previewPdf);
-router.get('/schedules/:id/preview-pdf', emailController.previewSchedulePdf);
-router.get('/schedules', emailController.getSchedules);
+// Email Schedules (Admin only)
+router.get('/preview-pdf', requireAdmin, emailController.previewPdf);
+router.get('/schedules/:id/preview-pdf', requireAdmin, emailController.previewSchedulePdf);
+router.get('/schedules', requireAdmin, emailController.getSchedules);
 router.post('/schedules', requireAdmin, emailController.createSchedule);
 router.patch('/schedules/:id', requireAdmin, emailController.updateSchedule);
 router.delete('/schedules/:id', requireAdmin, emailController.deleteSchedule);
