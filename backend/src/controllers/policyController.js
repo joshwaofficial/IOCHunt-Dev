@@ -404,16 +404,22 @@ async function ackMachinePolicy(req, res) {
     const policy = req.body?.policy;
 
     // Get effective policy using layered inheritance
-    const rowRes = await req.queryTenant('SELECT machine, policy_json FROM policies WHERE LOWER(machine) = LOWER($1) ORDER BY updated_at DESC LIMIT 1', [machine]);
-    const actualMachine = rowRes.rows[0]?.machine || machine;
-    const mPolicy = rowRes.rows[0]?.policy_json ? JSON.parse(rowRes.rows[0].policy_json) : {};
+    const rowRes = await req.queryTenant('SELECT machine, policy_json, updated_at, applied_at FROM policies WHERE LOWER(machine) = LOWER($1) ORDER BY updated_at DESC LIMIT 1', [machine]);
+    const row = rowRes.rows[0];
+    const actualMachine = row?.machine || machine;
+    const mPolicy = row?.policy_json ? JSON.parse(row.policy_json) : {};
 
     const grpRes = await req.queryTenant(`
-      SELECT pg.policy_json FROM machine_groups mg
+      SELECT pg.policy_json, pg.updated_at FROM machine_groups mg
       JOIN pol_groups pg ON pg.id = mg.group_id
       WHERE LOWER(mg.machine) = LOWER($1) ORDER BY pg.updated_at DESC LIMIT 1
     `, [machine]);
-    const gPolicy = grpRes.rows[0]?.policy_json ? JSON.parse(grpRes.rows[0].policy_json) : {};
+    const grpRow = grpRes.rows[0];
+    const gPolicy = grpRow?.policy_json ? JSON.parse(grpRow.policy_json) : {};
+
+    const latestUpdatedAt = Math.max(Number(row?.updated_at || 0), Number(grpRow?.updated_at || 0));
+    const appliedAt = row?.applied_at != null ? Number(row.applied_at) : null;
+    const wasPending = !row || appliedAt === null || latestUpdatedAt > appliedAt;
 
     const { effectivePolicy } = computeEffectivePolicy(mPolicy, gPolicy);
 
@@ -435,6 +441,16 @@ async function ackMachinePolicy(req, res) {
         applied_at = (EXTRACT(EPOCH FROM NOW())::INTEGER),
         current_json = EXCLUDED.current_json
     `, [actualMachine, JSON.stringify(mergedCurrent)]);
+
+    if (wasPending) {
+      try {
+        const { getRedisClient, isRedisConnected } = require('../config/redisClient');
+        if (isRedisConnected()) {
+          const tenantId = req.tenantId || (appMode.isAggregator() ? 'aggregator' : 'default');
+          await getRedisClient().set(`policy_changed:${tenantId}:${actualMachine.toLowerCase()}`, '1', 'EX', 300);
+        }
+      } catch (_) {}
+    }
 
     console.log(`[Policy] ACK received for '${machine}' (Actual: '${actualMachine}') -> Applied now. Status: in sync`);
 

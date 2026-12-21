@@ -28,6 +28,12 @@ function isCentralChatter(tag, message) {
   return CENTRAL_CHATTER_PATTERNS.some(re => re.test(msg));
 }
 
+function isGenericPolicyApplied(tag, message) {
+  if (String(tag || '').trim().toUpperCase() !== '[POLICY]') return false;
+  const msg = String(message || '').trim();
+  return msg.startsWith('Applied machine-specific policy') || msg.startsWith('Applied group policy:');
+}
+
 function dedupeBatchInMemory(rows) {
   const seen = new Set();
   const unique = [];
@@ -215,8 +221,24 @@ async function ingestAgentLogs(req, res) {
         };
       });
 
-    const uniqueRows = dedupeBatchInMemory(rows);
     const tenantId = req.tenantId || (isAggNode ? 'aggregator' : 'default');
+
+    let filteredRows = rows;
+    if (rows.some(e => isGenericPolicyApplied(e.tag, e.message))) {
+      let allowPolicyApplied = false;
+      try {
+        const { getRedisClient, isRedisConnected } = require('../config/redisClient');
+        if (isRedisConnected()) {
+          const consumed = await getRedisClient().del(`policy_changed:${tenantId}:${machine.toLowerCase()}`);
+          allowPolicyApplied = Number(consumed) > 0;
+        }
+      } catch (_) {}
+      if (!allowPolicyApplied) {
+        filteredRows = rows.filter(e => !isGenericPolicyApplied(e.tag, e.message));
+      }
+    }
+
+    const uniqueRows = dedupeBatchInMemory(filteredRows);
 
     let queuedViaRedis = false;
     const heartbeatItem = {
