@@ -13,6 +13,21 @@ const { publishToStream } = require('../services/redisIngestion');
 const crypto = require('crypto');
 const { isIdentifier, sanitizeText } = require('../utils/inputValidator');
 
+const CENTRAL_CHATTER_PATTERNS = [
+  /\bNo new lines\b/i,
+  /\bTick\s*[—–-]/i,
+  /\bNew lines:/i,
+  /\bParsed events:/i,
+  /\bShipped\s+\d+\s+event(?:\(s\)|s)?(?![a-z0-9_])/i,
+  /\bShipping disabled\b/i
+];
+
+function isCentralChatter(tag, message) {
+  if (String(tag || '').trim().toUpperCase() !== '[CENTRAL]') return false;
+  const msg = String(message || '').trim();
+  return CENTRAL_CHATTER_PATTERNS.some(re => re.test(msg));
+}
+
 function dedupeBatchInMemory(rows) {
   const seen = new Set();
   const unique = [];
@@ -71,9 +86,9 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
       }
     }
 
-    if (uniqueRows.length > 0) {
-      await client.query('BEGIN');
+    await client.query('BEGIN');
 
+    if (uniqueRows.length > 0) {
       const CHUNK_SIZE = 1000;
       for (let i = 0; i < uniqueRows.length; i += CHUNK_SIZE) {
         const slice = uniqueRows.slice(i, i + CHUNK_SIZE);
@@ -102,19 +117,19 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
           VALUES ${insertValues.join(', ')}
         `, insertParams);
       }
-
-      await client.query(`
-        INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
-        VALUES ($1, $2, $3, $4, NOW(), $5, $6)
-        ON CONFLICT(id) DO UPDATE SET
-          label       = EXCLUDED.label,
-          last_seen   = NOW(),
-          event_count = machines.event_count + EXCLUDED.event_count,
-          ip          = EXCLUDED.ip
-      `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
-
-      await client.query('COMMIT');
     }
+
+    await client.query(`
+      INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
+      VALUES ($1, $2, $3, $4, NOW(), $5, $6)
+      ON CONFLICT(id) DO UPDATE SET
+        label       = EXCLUDED.label,
+        last_seen   = NOW(),
+        event_count = machines.event_count + EXCLUDED.event_count,
+        ip          = EXCLUDED.ip
+    `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
+
+    await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});
     throw err;
@@ -176,7 +191,12 @@ async function ingestAgentLogs(req, res) {
     const aggregatorName = isAggNode ? (process.env.INSTANCE_NAME || 'aggregator') : 'direct';
 
     const rows = events
-      .filter(e => e && typeof e === 'object' && e.ts && typeof e.message === 'string')
+      .filter(e => {
+        if (!e || typeof e !== 'object' || !e.ts || typeof e.message !== 'string') return false;
+        const rawTag = typeof e.tag === 'string' ? e.tag.slice(0, 128) : '';
+        const rawMsg = String(e.message).slice(0, 2000);
+        return !isCentralChatter(rawTag, rawMsg);
+      })
       .map(e => {
         const rawMsg = String(e.message).slice(0, 2000);
         const rawTag = typeof e.tag === 'string' ? e.tag.slice(0, 128) : '';
@@ -199,55 +219,55 @@ async function ingestAgentLogs(req, res) {
     const tenantId = req.tenantId || (isAggNode ? 'aggregator' : 'default');
 
     let queuedViaRedis = false;
-    if (uniqueRows.length > 0) {
-      const streamItems = [
-        ...uniqueRows,
-        {
-          _type: 'agent_heartbeat',
-          id: machine,
-          aggregator_name: aggregatorName,
-          name: machine,
-          label: safeLabel || machine,
-          ip: clientIp,
-          event_count_delta: uniqueRows.length
-        }
-      ];
+    const heartbeatItem = {
+      _type: 'agent_heartbeat',
+      id: machine,
+      aggregator_name: aggregatorName,
+      name: machine,
+      label: safeLabel || machine,
+      ip: clientIp,
+      event_count_delta: uniqueRows.length
+    };
+    const streamItems = uniqueRows.length > 0
+      ? [...uniqueRows, heartbeatItem]
+      : [heartbeatItem];
 
-      try {
-        await publishToStream('ingest:agent', tenantId, streamItems);
-        queuedViaRedis = true;
-      } catch (redisErr) {
-        console.warn(`[AgentLogController] Redis Stream unavailable, falling back to direct Postgres write: ${redisErr.message}`);
-        const persistedRows = await persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, uniqueRows);
+    try {
+      await publishToStream('ingest:agent', tenantId, streamItems);
+      queuedViaRedis = true;
+    } catch (redisErr) {
+      console.warn(`[AgentLogController] Redis Stream unavailable, falling back to direct Postgres write: ${redisErr.message}`);
+      const persistedRows = await persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, uniqueRows);
 
-        // Buffer critical severity logs only on fallback path (bulkWorker handles it on Redis path)
-        const criticalEvents = persistedRows.filter(e => String(e.severity).toLowerCase() === 'critical');
-        if (criticalEvents.length > 0) {
-          try {
-            const { getRedisClient } = require('../config/redisClient');
-            const redis = getRedisClient();
-            const pipeline = redis.pipeline();
-            for (const ce of criticalEvents) {
-              pipeline.rpush(`critical_alert_buffer:${tenantId}`, JSON.stringify({
-                machine: ce.machine,
-                label: safeLabel || ce.machine,
-                tag: ce.tag || 'CRITICAL',
-                category: ce.category || 'SECURITY',
-                message: ce.message || '',
-                severity: 'critical',
-                ts: ce.ts || new Date()
-              }));
-            }
-            await pipeline.exec();
-          } catch (_) {}
-        }
-
-        if (persistedRows.length > 0) {
-          syncService.triggerSync();
-        }
+      // Buffer critical severity logs only on fallback path (bulkWorker handles it on Redis path)
+      const criticalEvents = persistedRows.filter(e => String(e.severity).toLowerCase() === 'critical');
+      if (criticalEvents.length > 0) {
+        try {
+          const { getRedisClient } = require('../config/redisClient');
+          const redis = getRedisClient();
+          const pipeline = redis.pipeline();
+          for (const ce of criticalEvents) {
+            pipeline.rpush(`critical_alert_buffer:${tenantId}`, JSON.stringify({
+              machine: ce.machine,
+              label: safeLabel || ce.machine,
+              tag: ce.tag || 'CRITICAL',
+              category: ce.category || 'SECURITY',
+              message: ce.message || '',
+              severity: 'critical',
+              ts: ce.ts || new Date()
+            }));
+          }
+          await pipeline.exec();
+        } catch (_) {}
       }
 
-      // Realtime SSE broadcast for analysts (scoped to this tenant)
+      if (persistedRows.length > 0) {
+        syncService.triggerSync();
+      }
+    }
+
+    // Realtime SSE broadcast for analysts (scoped to this tenant)
+    if (uniqueRows.length > 0) {
       const sseTenant = req.tenantId || 'default';
       for (const e of uniqueRows) {
         if (!e.is_noise) {
@@ -264,5 +284,6 @@ async function ingestAgentLogs(req, res) {
 }
 
 module.exports = {
-  ingestAgentLogs
+  ingestAgentLogs,
+  isCentralChatter
 };
