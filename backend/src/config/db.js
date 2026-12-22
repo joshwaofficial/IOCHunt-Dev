@@ -687,7 +687,7 @@ const initDB = async (retries = 10, delay = 3000) => {
 
         // Instance Configuration Initialization
         const envDeployment = process.env.DEPLOYMENT_MODE || 'onprem';
-        const isCentral = process.env.IS_CENTRAL_SERVER !== 'false';
+        const isCentral = (process.env.INSTANCE_MODE || '').toLowerCase() !== 'aggregator' && process.env.IS_CENTRAL_SERVER !== 'false';
         const instanceMode = isCentral ? 'central_server' : 'aggregator';
         const instanceName = isCentral ? 'IOC Hunt Central Command Hub' : (process.env.INSTANCE_NAME || 'Branch Aggregator');
 

@@ -32,9 +32,10 @@ COPY backend/ /app/backend/
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
 
 # Expose standard application ports
-# 4001: HTTP API / Frontend
-# 5514: Syslog UDP listener (when running in aggregator mode)
-EXPOSE 4001 5514/udp
+# 4001: HTTP/HTTPS API / Frontend
+# 5515: Default Central syslog UDP listener
+# 5516: Default Aggregator syslog UDP listener
+EXPOSE 4001 5515/udp 5516/udp
 
 HEALTHCHECK --interval=30s --timeout=5s --retries=5 --start-period=15s \
   CMD curl -k -f https://127.0.0.1:${PORT:-4001}/api/ping || curl -f http://127.0.0.1:${PORT:-4001}/api/ping || exit 1

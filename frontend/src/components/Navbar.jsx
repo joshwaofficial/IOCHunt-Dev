@@ -20,7 +20,7 @@ export default function Navbar() {
   const { pathname } = useLocation();
   const { theme, toggleTheme } = useTheme();
   const { range, setRange, machine, setMachine, aggregator, setAggregator } = useFilter();
-  const { instanceInfo, isCentral, isAggregator } = useInstance();
+  const { instanceInfo, loading: instanceLoading, isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
   const showGlobalFilters =
     !NON_TELEMETRY_ROUTES.some(p => pathname === p || pathname.startsWith(p + '/')) &&
@@ -40,6 +40,7 @@ export default function Navbar() {
   }, [isBranchAdmin, user?.aggregator_name, setAggregator]);
 
   useEffect(() => {
+    if (instanceLoading) return;
     const fetchData = async () => {
       try {
         const aggPromise = isCentral() ? axios.get('/api/aggregators').catch(() => ({ data: [] })) : Promise.resolve({ data: [] });
@@ -54,7 +55,7 @@ export default function Navbar() {
       }
     };
     fetchData();
-  }, []);
+  }, [instanceLoading, instanceInfo.mode]);
 
   useEffect(() => {
     let consecutiveFails = 0;

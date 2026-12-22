@@ -161,9 +161,11 @@ function App() {
                         <Route index element={<Navigate to="/dashboard" replace />} />
                         <Route path="dashboard" element={<Dashboard />} />
                         <Route path="aggregators" element={
-                          <ProtectedRoute requiredRole="admin">
-                            <Aggregators />
-                          </ProtectedRoute>
+                          <CentralOnlyRoute>
+                            <ProtectedRoute requiredRole="admin">
+                              <Aggregators />
+                            </ProtectedRoute>
+                          </CentralOnlyRoute>
                         } />
                         <Route path="aggregator-settings" element={<AggregatorSettings />} />
                         <Route path="threat-hunting" element={

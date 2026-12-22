@@ -21,7 +21,7 @@ export default function Login() {
   const { login } = useAuth();
   const { instanceInfo, refreshInstanceInfo } = useInstance();
 
-  const serverMode = instanceInfo?.mode || 'central_server';
+  const serverMode = instanceInfo?.mode;
 
   useEffect(() => {
     const params = new URLSearchParams(location.search);
@@ -501,7 +501,7 @@ export default function Login() {
 
         <form onSubmit={handleSubmit}>
 
-          {serverMode !== 'aggregator' && (
+          {serverMode === 'central_server' && (
             <div className="field">
               <label>TENANT ID</label>
               <div className="input-wrap">

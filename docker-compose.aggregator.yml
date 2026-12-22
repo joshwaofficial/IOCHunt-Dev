@@ -31,9 +31,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-iochunt_db}
     volumes:
       - pgdata-aggregator:/var/lib/postgresql/data
-      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/aggregator-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres}"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -62,6 +62,10 @@ services:
       TENANT_ID: aggregator
       AGGREGATOR_NAME: ${AGGREGATOR_NAME:-aggregator}
       INSTANCE_NAME: ${INSTANCE_NAME:-aggregator}
+      FRONTEND_URL: ${AGGREGATOR_FRONTEND_URL:-}
+      ALLOWED_ORIGINS: ${AGGREGATOR_ALLOWED_ORIGINS:-}
+      ALLOW_INSECURE_CENTRAL_TLS: ${ALLOW_INSECURE_CENTRAL_TLS:-true}
+      AGG_FORCE_PURGE_UNFORWARDED_DAYS: ${AGG_FORCE_PURGE_UNFORWARDED_DAYS:-0}
       DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@iochunt-db-aggregator:5432/${POSTGRES_DB:-iochunt_db}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
       REDIS_URL: redis://iochunt-redis-aggregator:6379
@@ -100,7 +104,7 @@ services:
       - "8084:443"  # Aggregator UI/API fixed to port 8084
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
-      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./nginx/aggregator.conf:/etc/nginx/conf.d/default.conf:ro
       - ./nginx/ssl:/etc/nginx/ssl:ro
     depends_on:
       app:

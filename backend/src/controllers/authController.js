@@ -569,7 +569,7 @@ async function login(req, res) {
       
       await db.query(
         'INSERT INTO mfa_pending (token, user_id, username, role, tenant_id, expires_at) VALUES ($1, $2, $3, $4, $5, $6)',
-        [tempToken, user.id, user.username, user.role, '', expiresAt]
+        [tempToken, user.id, user.username, user.role, targetTenant, expiresAt]
       );
       
       return res.status(200).json({ 
@@ -627,8 +627,8 @@ async function login(req, res) {
       maxAge: durationHours * 3600 * 1000
     }));
 
-    // If logging in as Central Super Admin, ensure instance_mode is central_server
-    if (user.role === 'ADMIN' && !user.aggregator_name) {
+    // If logging in as Central Super Admin on a Central node, ensure instance_mode is central_server
+    if (!appMode.isAggregator() && user.role === 'ADMIN' && !user.aggregator_name) {
       await db.query(`
         UPDATE instance_config 
         SET instance_mode = 'central_server', setup_complete = TRUE 
@@ -847,7 +847,9 @@ async function mfaVerify(req, res) {
     
     const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || req.ip || '').split(',')[0].trim() || 'unknown';
     const userAgent = req.headers['user-agent'] || 'unknown';
-    const targetTenant = pending.tenant_id || tenantId || 'default';
+    const targetTenant = appMode.isAggregator()
+      ? 'aggregator'
+      : (pending.tenant_id || tenantId || (user.aggregator_name ? 'aggregator' : 'default'));
 
     // Terminate existing sessions upon successful MFA verification
     await db.query('DELETE FROM sessions WHERE user_id = $1 AND (tenant_id = $2 OR tenant_id = \'\' OR tenant_id IS NULL)', [user.id, targetTenant]);
@@ -887,6 +889,9 @@ async function mfaVerify(req, res) {
         id: user.id,
         username: user.username,
         role: user.role,
+        aggregator_name: user.aggregator_name || null,
+        display_name: user.display_name || null,
+        is_aggregator_admin: Boolean(user.aggregator_name || user.role === 'AGGREGATOR_ADMIN'),
         force_password_change: isForcedChange,
         instance_mode: appMode.getConfig().mode,
         deployment_mode: appMode.getConfig().deploymentMode,

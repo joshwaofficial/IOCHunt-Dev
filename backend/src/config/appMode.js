@@ -57,7 +57,7 @@ async function loadInstanceConfig(db) {
         companyId: envCompanyId || row.company_id || '',
         companyName: envCompanyName || row.company_name || '',
         instanceName: envName || row.instance_name,
-        setupComplete: dbSetupComplete || !!envMode,
+        setupComplete: dbSetupComplete,
         source: envMode ? 'environment_override' : 'database'
       };
       

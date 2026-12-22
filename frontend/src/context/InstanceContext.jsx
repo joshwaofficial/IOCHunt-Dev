@@ -5,7 +5,7 @@ const InstanceContext = createContext(null);
 
 export const InstanceProvider = ({ children }) => {
   const [instanceInfo, setInstanceInfo] = useState({
-    mode: 'central_server',
+    mode: null,
     instance_name: 'IOC Hunt Platform',
     tenant_id: 'default',
     setup_complete: true,

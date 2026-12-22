@@ -1,11 +1,8 @@
 const { getDbForRequest, getAggregatorPool } = require('../../../config/aggregatorDbManager');
 const db = require('../../../config/db');
 const axios = require('axios');
-const https = require('https');
 const { isValidSafeUrl, parseSafeInt, isString } = require('../../../utils/inputValidator');
-
-// For development/internal networks, we accept self-signed certs when communicating with Central Server
-const httpsAgent = new https.Agent({ rejectUnauthorized: false });
+const { createCentralHttpsAgent, encryptCentralKey, decryptCentralKey } = require('../utils/centralTls');
 
 const getSettings = async (req, res) => {
   try {
@@ -73,22 +70,22 @@ const pairCentral = async (req, res) => {
     const response = await axios.post(`${cleanUrl}/api/aggregators/pair`, {
       pairing_code: pairing_code.trim(),
       aggregator_name: aggregatorName
-    }, { httpsAgent });
+    }, { httpsAgent: createCentralHttpsAgent() });
 
     if (response.data && response.data.api_key) {
-      const apiKey = response.data.api_key;
+      const encryptedKey = encryptCentralKey(response.data.api_key);
       
-      // Upsert into dedicated aggregator database settings table
+      // Upsert encrypted API key into aggregator database settings table
       const existing = await pool.query('SELECT id FROM settings LIMIT 1');
       if (existing.rows.length > 0) {
         await pool.query(
           'UPDATE settings SET central_server_url = $1, central_api_key = $2, updated_at = CURRENT_TIMESTAMP WHERE id = $3',
-          [cleanUrl, apiKey, existing.rows[0].id]
+          [cleanUrl, encryptedKey, existing.rows[0].id]
         );
       } else {
         await pool.query(
           'INSERT INTO settings (central_server_url, central_api_key) VALUES ($1, $2)',
-          [cleanUrl, apiKey]
+          [cleanUrl, encryptedKey]
         );
       }
 
@@ -109,12 +106,13 @@ const disconnectCentral = async (req, res) => {
     const current = currentRes.rows[0];
 
     // Best-effort notification to Central Server so it marks this aggregator disconnected/pending
-    if (current?.central_server_url && current?.central_api_key) {
+    const plainCentralKey = decryptCentralKey(current?.central_api_key);
+    if (current?.central_server_url && plainCentralKey) {
       const cleanUrl = current.central_server_url.trim().replace(/\/$/, '');
       try {
         await axios.post(`${cleanUrl}/api/aggregators/disconnect`, {}, {
-          headers: { 'x-aggregator-key': current.central_api_key },
-          httpsAgent,
+          headers: { 'x-aggregator-key': plainCentralKey },
+          httpsAgent: createCentralHttpsAgent(),
           timeout: 8000
         });
       } catch (e) {

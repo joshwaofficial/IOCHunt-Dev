@@ -1,14 +1,12 @@
 const db = require('../../../config/db');
 const axios = require('axios');
-const https = require('https');
 const zlib = require('zlib');
 const appMode = require('../../../config/appMode');
+const { createCentralHttpsAgent, decryptCentralKey } = require('../utils/centralTls');
 
 const BATCH_SIZE = 500; // Limit batch size to prevent query timeouts and excessive sequential DB inserts
 const SYNC_INTERVAL_MS = 10000; // 10s Sweeper Fallback
 const DEBOUNCE_DELAY_MS = 2000; // 2s Debounce
-
-const httpsAgent = new https.Agent({ rejectUnauthorized: false });
 
 let isSyncing = false;
 let debounceTimer = null;
@@ -25,7 +23,8 @@ async function syncQueueToCentral() {
       return;
     }
     
-    const { central_server_url, central_api_key } = settingsRes.rows[0];
+    const { central_server_url, central_api_key: storedCentralKey } = settingsRes.rows[0];
+    const central_api_key = decryptCentralKey(storedCentralKey);
     if (!central_server_url || !central_api_key) {
       console.log('[SyncService] Aborted: missing central_server_url or central_api_key in settings.');
       return;
@@ -134,7 +133,7 @@ async function syncQueueToCentral() {
           'x-aggregator-key': central_api_key,
           'Content-Type': 'application/octet-stream'
         },
-        httpsAgent,
+        httpsAgent: createCentralHttpsAgent(),
         timeout: 60000 // IMPORTANT: Prevent infinite hanging if IP is wrong
       });
       console.log(`[SyncService] Success! Got response status ${res.status}.`);

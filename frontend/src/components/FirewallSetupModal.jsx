@@ -33,7 +33,8 @@ Write-Host "Test Firewall Log Sent to Port ${syslogPort} Successfully!" -Foregro
 
   const bashTest = `echo "<189>date=$(date -u +%Y-%m-%d) time=$(date -u +%H:%M:%S) devname=\\"FGT-OFFICE\\" type=\\"traffic\\" srcip=\\"185.220.101.5\\" srcport=49152 dstip=\\"10.90.122.247\\" dstport=3389 action=\\"deny\\" proto=6 service=\\"RDP\\"" | nc -u -w1 ${serverHost} ${syslogPort}`;
 
-  const curlTest = `curl -k -X POST https://${serverHost}:${window.location.port || 8082}/api/firewall/ingest \\
+  const curlPort = window.location.port || (configInfo?.instance_mode === 'aggregator' ? '8084' : '8082');
+  const curlTest = `curl -k -X POST https://${serverHost}:${curlPort}/api/firewall/ingest \\
   -H "Content-Type: application/json" \\
   -H "x-api-key: YOUR_TENANT_OR_AGENT_API_KEY" \\
   -d '{"logs":["<189>date=${new Date().toISOString().slice(0, 10)} time=${new Date().toISOString().slice(11, 19)} devname=\\"FGT-OFFICE\\" type=\\"traffic\\" srcip=\\"185.220.101.5\\" srcport=49152 dstip=\\"10.90.122.247\\" dstport=3389 action=\\"deny\\" proto=6 service=\\"RDP\\""]}'`;

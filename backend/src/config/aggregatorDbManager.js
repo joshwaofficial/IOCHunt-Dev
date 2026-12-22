@@ -193,9 +193,14 @@ async function listDatabases() {
  * - Otherwise: routes to Central Server database (iochunt_db)
  */
 function getDbForRequest(req) {
+  // Standalone Aggregator container stores all data in its single DATABASE_URL pool
+  const appMode = require('./appMode');
+  if (appMode.isAggregator()) {
+    return require('./db').pool;
+  }
+
   const aggName = req?.session?.aggregator_name 
-    || req?.user?.aggregator_name 
-    || (process.env.INSTANCE_MODE === 'aggregator' ? (process.env.AGGREGATOR_NAME || process.env.TENANT_ID) : null);
+    || req?.user?.aggregator_name;
 
   if (aggName && aggName !== 'default' && aggName !== 'direct') {
     return getAggregatorPool(aggName);

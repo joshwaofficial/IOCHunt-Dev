@@ -1,4 +1,5 @@
 const Machine = require('../models/Machine');
+const appMode = require('../config/appMode');
 
 /**
  * Get all machines/clients
@@ -48,6 +49,9 @@ async function getMachinePolicy(req, res) {
  */
 async function updateMachinePolicy(req, res) {
   try {
+    if (appMode.isAggregator()) {
+      return res.status(403).json({ error: 'Policies are managed centrally. This instance is read-only.' });
+    }
     const { id } = req.params;
     const policyData = req.body;
 

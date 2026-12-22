@@ -261,18 +261,14 @@ async function requireKey(req, res, next) {
     }
 
     if (appMode.isAggregator()) {
-      // Aggregator local validation: strictly allow only verified local key hash or central key
-      const settingsRes = await db.query('SELECT agent_api_key_hash, central_api_key FROM settings WHERE id = 1');
+      // Aggregator local validation: accept only the local endpoint agent key hash (never the Central sync key)
+      const settingsRes = await db.query('SELECT agent_api_key_hash FROM settings LIMIT 1');
       const localHash = settingsRes.rows[0]?.agent_api_key_hash;
-      const centralKey = settingsRes.rows[0]?.central_api_key;
-      
-      if (
-        (localHash && safeCompare(localHash, hash(cleanKey))) || 
-        (centralKey && safeCompare(cleanKey, centralKey))
-      ) {
+
+      if (localHash && safeCompare(localHash, hash(cleanKey))) {
         req.authType = 'aggregator_agent';
         // Aggregators only manage a single database
-        req.tenantId = 'aggregator'; 
+        req.tenantId = 'aggregator';
         return next();
       }
     } else {
@@ -342,13 +338,10 @@ async function requireSessionOrKey(req, res, next) {
       }
 
       if (appMode.isAggregator()) {
-        const settingsRes = await db.query('SELECT agent_api_key_hash, central_api_key FROM settings WHERE id = 1');
+        // Aggregator local validation: accept only the local endpoint agent key hash (never the Central sync key)
+        const settingsRes = await db.query('SELECT agent_api_key_hash FROM settings LIMIT 1');
         const localHash = settingsRes.rows[0]?.agent_api_key_hash;
-        const centralKey = settingsRes.rows[0]?.central_api_key;
-        if (
-          (localHash && safeCompare(localHash, hash(cleanKey))) || 
-          (centralKey && safeCompare(cleanKey, centralKey))
-        ) {
+        if (localHash && safeCompare(localHash, hash(cleanKey))) {
           req.authType = 'aggregator_agent';
           req.tenantId = 'aggregator';
           return next();

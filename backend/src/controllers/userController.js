@@ -9,6 +9,15 @@ const totpHelper = require('../utils/totpHelper');
 const QRCodeLib = require('qrcode');
 const db = require('../config/db');
 const { getValidRoles } = require('../config/roles');
+const appMode = require('../config/appMode');
+
+function isEffectiveAdmin(role) {
+  const upper = String(role || '').toUpperCase();
+  if (appMode.isAggregator()) {
+    return upper === 'ADMIN' || upper === 'AGGREGATOR_ADMIN';
+  }
+  return upper === 'ADMIN';
+}
 const {
   isString,
   isPositiveInteger,
@@ -141,7 +150,7 @@ async function updateUser(req, res) {
     const existing = await User.findById(id, req.queryTenant);
     if (!existing) return res.status(404).json({ error: 'User not found' });
     
-    const isAdmin = req.session.role === 'ADMIN';
+    const isAdmin = isEffectiveAdmin(req.session.role);
     const isOwnAccount = parseInt(id, 10) === req.session.user_id;
 
     if (!isAdmin && !isOwnAccount) return res.status(403).json({ error: 'Forbidden' });
@@ -304,9 +313,12 @@ async function deleteUser(req, res) {
     const existing = await User.findById(id, req.queryTenant);
     if (!existing) return res.status(404).json({ error: 'User not found' });
 
-    if (existing.role === 'ADMIN') {
+    if (existing.role === 'ADMIN' || (appMode.isAggregator() && existing.role === 'AGGREGATOR_ADMIN')) {
       const allUsers = await User.getAllUsers(req.queryTenant);
-      if (allUsers.filter(u => u.role === 'ADMIN').length <= 1) {
+      const adminCount = allUsers.filter(u =>
+        u.role === 'ADMIN' || (appMode.isAggregator() && u.role === 'AGGREGATOR_ADMIN')
+      ).length;
+      if (adminCount <= 1) {
         return res.status(400).json({ error: 'Cannot delete the only remaining admin account' });
       }
     }
@@ -367,7 +379,7 @@ async function disableMfa(req, res) {
       return res.status(400).json({ error: 'Invalid user ID parameter' });
     }
     const targetId = parseInt(id, 10);
-    const isAdmin = req.session.role === 'ADMIN';
+    const isAdmin = isEffectiveAdmin(req.session.role);
     const isSelf = targetId === req.session.user_id;
     if (!isAdmin && !isSelf) return res.status(403).json({ error: 'Forbidden' });
 
