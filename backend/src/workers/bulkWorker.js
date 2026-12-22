@@ -63,6 +63,50 @@ async function reloadThreatCache() {
 reloadThreatCache();
 setInterval(reloadThreatCache, 30 * 60 * 1000);
 
+const { getUtcDateAndMinute, setMinuteBit, emptyBitmap } = require('../utils/uptimeBitmap');
+const uptimeTableReady = new Set();
+
+async function ensureUptimeTable(pool, tenantId) {
+  if (uptimeTableReady.has(tenantId)) return;
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS machine_daily_uptime (
+      machine VARCHAR(255) NOT NULL,
+      day_date DATE NOT NULL,
+      bitmap BYTEA NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (machine, day_date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_machine_daily_uptime_day ON machine_daily_uptime (day_date DESC);
+  `);
+  uptimeTableReady.add(tenantId);
+}
+
+async function recordUptimeHeartbeats(pool, tenantId, machineIds, nowDate = new Date()) {
+  if (!Array.isArray(machineIds) || machineIds.length === 0) return;
+  const uniqueIds = Array.from(new Set(machineIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+
+  await ensureUptimeTable(pool, tenantId);
+  const { dayDate, minuteIndex } = getUtcDateAndMinute(nowDate);
+  const initialBitmap = setMinuteBit(emptyBitmap(), minuteIndex);
+
+  const vals = [];
+  const params = [dayDate, minuteIndex];
+  let pIdx = 3;
+  for (const id of uniqueIds) {
+    vals.push(`($${pIdx++}, $1::date, $${pIdx++}::bytea, NOW())`);
+    params.push(id, initialBitmap);
+  }
+
+  await pool.query(`
+    INSERT INTO machine_daily_uptime (machine, day_date, bitmap, updated_at)
+    VALUES ${vals.join(', ')}
+    ON CONFLICT (machine, day_date) DO UPDATE SET
+      bitmap = set_bit(machine_daily_uptime.bitmap, $2, 1),
+      updated_at = NOW()
+  `, params);
+}
+
 const STREAM_KEYS = ['ingest:syslog', 'ingest:agent'];
 const CONSUMER_GROUP = 'bulk_inserters';
 const CONSUMER_NAME = `worker-${process.pid}`;
@@ -384,6 +428,46 @@ async function processBatch(streamKey, messages) {
       await client.query('COMMIT');
       if (Array.isArray(data.msgIds)) {
         ackedMessageIds.push(...data.msgIds);
+      }
+
+      // Record daily 1,440-bit minute uptime after COMMIT (non-blocking; never fails event ingestion)
+      if (data.machines && data.machines.length > 0) {
+        const hbIds = [];
+        const snapshotIds = [];
+        const nowMs = Date.now();
+        for (const m of data.machines) {
+          if (!m) continue;
+          const mId = m.id || m.name;
+          if (!mId) continue;
+          if (m._type === 'agent_heartbeat') {
+            hbIds.push(mId);
+          } else if (m.last_seen) {
+            const seenMs = new Date(m.last_seen).getTime();
+            if (!isNaN(seenMs) && Math.abs(nowMs - seenMs) <= 5 * 60 * 1000) {
+              snapshotIds.push({ id: mId, ts: new Date(seenMs) });
+            }
+          }
+        }
+        if (hbIds.length > 0) {
+          recordUptimeHeartbeats(pool, tenantId, hbIds).catch(err => {
+            console.warn(`[BulkWorker] Uptime bitmap update skipped for tenant "${tenantId}":`, err.message);
+          });
+        }
+        if (snapshotIds.length > 0) {
+          // Group snapshots by UTC day+minute for minimal queries
+          const byMinute = new Map();
+          for (const s of snapshotIds) {
+            const { dayDate, minuteIndex } = getUtcDateAndMinute(s.ts);
+            const key = `${dayDate}|${minuteIndex}`;
+            if (!byMinute.has(key)) byMinute.set(key, { ts: s.ts, ids: [] });
+            byMinute.get(key).ids.push(s.id);
+          }
+          for (const group of byMinute.values()) {
+            recordUptimeHeartbeats(pool, tenantId, group.ids, group.ts).catch(err => {
+              console.warn(`[BulkWorker] Snapshot uptime bitmap skipped for tenant "${tenantId}":`, err.message);
+            });
+          }
+        }
       }
 
       if (aggMode && (data.events.length > 0 || (data.fw_events && data.fw_events.length > 0))) {

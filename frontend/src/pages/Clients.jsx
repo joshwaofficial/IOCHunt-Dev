@@ -32,6 +32,41 @@ export default function Clients() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10); 
   const [selectedEvent, setSelectedEvent] = useState(null);
+  const [uptimeDate, setUptimeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [uptimeData, setUptimeData] = useState(null);
+  const [uptimeLoading, setUptimeLoading] = useState(false);
+  const [uptimeError, setUptimeError] = useState(null);
+
+  useEffect(() => {
+    if (!selectedEvent?.id) {
+      setUptimeData(null);
+      setUptimeError(null);
+      return;
+    }
+    let cancelled = false;
+    setUptimeLoading(true);
+    setUptimeError(null);
+    axios.get(`/api/machines/${encodeURIComponent(selectedEvent.id)}/uptime`, { params: { date: uptimeDate } })
+      .then(res => {
+        if (!cancelled) setUptimeData(res.data);
+      })
+      .catch(err => {
+        if (!cancelled) setUptimeError(err.response?.data?.error || err.message);
+      })
+      .finally(() => {
+        if (!cancelled) setUptimeLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [selectedEvent, uptimeDate]);
+
+  function formatDuration(mins) {
+    const m = Math.max(0, Math.round(mins || 0));
+    const h = Math.floor(m / 60);
+    const rem = m % 60;
+    if (h > 0 && rem > 0) return `${h}h ${rem}m`;
+    if (h > 0) return `${h}h`;
+    return `${rem}m`;
+  }
 
   useEffect(() => {
     setPage(1);
@@ -176,6 +211,105 @@ export default function Clients() {
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Daily Online / Offline Uptime Timeline */}
+              <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--border)' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#22c55e' }}>schedule</span>
+                    <h4 style={{ margin: 0, fontSize: '12px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
+                      Daily Uptime Timeline (UTC)
+                    </h4>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <button
+                      onClick={() => setUptimeDate(new Date().toISOString().slice(0, 10))}
+                      style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '10px', fontWeight: 700, padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)' }}
+                    >Today</button>
+                    <button
+                      onClick={() => setUptimeDate(new Date(Date.now() - 86400000).toISOString().slice(0, 10))}
+                      style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '10px', fontWeight: 700, padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)' }}
+                    >Yesterday</button>
+                    <input
+                      type="date"
+                      value={uptimeDate}
+                      onChange={(e) => setUptimeDate(e.target.value)}
+                      style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '11px', padding: '4px 8px', borderRadius: '6px', fontFamily: 'var(--mono)' }}
+                    />
+                  </div>
+                </div>
+
+                {uptimeLoading ? (
+                  <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '12px 0' }}>Loading uptime timeline...</div>
+                ) : uptimeError ? (
+                  <div style={{ fontSize: '12px', color: '#ef4444', padding: '12px 0' }}>Failed to load uptime: {uptimeError}</div>
+                ) : uptimeData ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
+                      <span style={{ background: 'rgba(34,197,94,0.14)', color: '#22c55e', border: '1px solid rgba(34,197,94,0.3)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, fontFamily: 'var(--mono)' }}>
+                        Online: {formatDuration(uptimeData.onlineMinutes)} ({uptimeData.uptimePercent}%)
+                      </span>
+                      <span style={{ background: 'rgba(100,116,139,0.14)', color: 'var(--muted)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, fontFamily: 'var(--mono)' }}>
+                        Offline: {formatDuration(uptimeData.offlineMinutes)}
+                      </span>
+                    </div>
+
+                    {/* 24-hour visual bar */}
+                    <div>
+                      <div style={{ display: 'flex', width: '100%', height: '22px', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--border)', background: 'var(--surface2)' }}>
+                        {(uptimeData.segments || []).map((seg, idx) => (
+                          <div
+                            key={idx}
+                            title={`${seg.status.toUpperCase()}: ${seg.startTime} - ${seg.endTime} UTC (${formatDuration(seg.durationMinutes)})`}
+                            style={{
+                              width: `${(seg.durationMinutes / 1440) * 100}%`,
+                              background: seg.status === 'online' ? '#22c55e' : 'rgba(100,116,139,0.28)',
+                              height: '100%'
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
+                        <span>00:00</span>
+                        <span>06:00</span>
+                        <span>12:00</span>
+                        <span>18:00</span>
+                        <span>24:00</span>
+                      </div>
+                    </div>
+
+                    {/* Exact time segments */}
+                    {uptimeData.onlineMinutes === 0 ? (
+                      <div style={{ fontSize: '12px', color: 'var(--muted)' }}>No heartbeat recorded on {uptimeData.date} (UTC).</div>
+                    ) : (
+                      <div style={{ display: 'grid', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
+                        {(uptimeData.segments || []).map((seg, idx) => (
+                          <div
+                            key={idx}
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              padding: '6px 10px',
+                              borderRadius: '6px',
+                              background: seg.status === 'online' ? 'rgba(34,197,94,0.08)' : 'var(--surface2)',
+                              border: '1px solid var(--border)',
+                              fontSize: '11px',
+                              fontFamily: 'var(--mono)'
+                            }}
+                          >
+                            <span style={{ color: seg.status === 'online' ? '#22c55e' : 'var(--muted)', fontWeight: 700, textTransform: 'uppercase' }}>
+                              {seg.status}
+                            </span>
+                            <span style={{ color: 'var(--text)' }}>{seg.startTime} – {seg.endTime} UTC</span>
+                            <span style={{ color: 'var(--muted)' }}>{formatDuration(seg.durationMinutes)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>

@@ -12,6 +12,9 @@ router.get('/', machineController.getAllMachines);
 // Get clients with status and risk
 router.get('/clients', machineController.getClients);
 
+// Get daily uptime timeline for a machine
+router.get('/:id/uptime', machineController.getMachineUptime);
+
 // Get machine specific policy
 router.get('/:id/policy', machineController.getMachinePolicy);
 

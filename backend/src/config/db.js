@@ -240,6 +240,15 @@ function getTableSchemaSQL() {
       event_count INTEGER DEFAULT 0
     );
 
+    CREATE TABLE IF NOT EXISTS machine_daily_uptime (
+      machine VARCHAR(255) NOT NULL,
+      day_date DATE NOT NULL,
+      bitmap BYTEA NOT NULL,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (machine, day_date)
+    );
+    CREATE INDEX IF NOT EXISTS idx_machine_daily_uptime_day ON machine_daily_uptime (day_date DESC);
+
     CREATE TABLE IF NOT EXISTS pol_groups (
       id VARCHAR(64) PRIMARY KEY,
       name VARCHAR(255) NOT NULL,

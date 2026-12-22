@@ -1,5 +1,6 @@
 const Machine = require('../models/Machine');
 const appMode = require('../config/appMode');
+const { isIdentifier } = require('../utils/inputValidator');
 
 /**
  * Get all machines/clients
@@ -199,9 +200,73 @@ async function getClients(req, res) {
   }
 }
 
+const { getUtcDateAndMinute, emptyBitmap, decodeBitmap } = require('../utils/uptimeBitmap');
+
+/**
+ * Get daily minute-by-minute Online/Offline timeline for a machine
+ * GET /api/machines/:id/uptime?date=YYYY-MM-DD
+ */
+async function getMachineUptime(req, res) {
+  try {
+    if (!req.session || req.isAgentKey || req.authType === 'tenant_agent' || req.authType === 'aggregator_agent') {
+      return res.status(403).json({ error: 'Forbidden: Authenticated user session required to view machine uptime' });
+    }
+    const rawId = req.params.id;
+    if (!isIdentifier(rawId, 1, 255)) {
+      return res.status(400).json({ error: 'Invalid machine identifier' });
+    }
+    const machineId = rawId.trim();
+
+    let dayDate = typeof req.query.date === 'string' ? req.query.date.trim() : '';
+    if (!dayDate) {
+      dayDate = getUtcDateAndMinute(new Date()).dayDate;
+    } else if (!/^\d{4}-\d{2}-\d{2}$/.test(dayDate)) {
+      return res.status(400).json({ error: 'Invalid date format (expected YYYY-MM-DD)' });
+    }
+
+    let bitmapBuf = emptyBitmap();
+    let recentDates = [];
+    try {
+      const [rowRes, datesRes] = await Promise.all([
+        req.queryTenant(
+          'SELECT bitmap FROM machine_daily_uptime WHERE LOWER(machine) = LOWER($1) AND day_date = $2::date LIMIT 1',
+          [machineId, dayDate]
+        ),
+        req.queryTenant(
+          'SELECT day_date FROM machine_daily_uptime WHERE LOWER(machine) = LOWER($1) ORDER BY day_date DESC LIMIT 14',
+          [machineId]
+        )
+      ]);
+      if (rowRes.rows.length > 0 && rowRes.rows[0].bitmap) {
+        bitmapBuf = rowRes.rows[0].bitmap;
+      }
+      recentDates = (datesRes.rows || []).map(r => {
+        const v = r.day_date;
+        return v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10);
+      });
+    } catch (dbErr) {
+      // If table not created yet on an older DB, return empty timeline cleanly
+      if (!String(dbErr.message || '').includes('machine_daily_uptime')) {
+        throw dbErr;
+      }
+    }
+
+    const decoded = decodeBitmap(bitmapBuf, dayDate);
+    return res.json({
+      machine: machineId,
+      ...decoded,
+      recentDates
+    });
+  } catch (error) {
+    console.error('[Machine Error] Failed to get machine uptime:', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+}
+
 module.exports = {
   getAllMachines,
   getMachinePolicy,
   updateMachinePolicy,
-  getClients
+  getClients,
+  getMachineUptime
 };
