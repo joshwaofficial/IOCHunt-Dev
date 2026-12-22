@@ -994,15 +994,25 @@ async function setupBranchNode(req, res) {
       return res.status(403).json({ error: 'Setup is already completed. Administrator authentication required.' });
     }
 
-    let { central_url, username, password } = req.body || {};
-    if (!central_url || !username || !password ||
-        typeof central_url !== 'string' || typeof username !== 'string' || typeof password !== 'string') {
-      return res.status(400).json({ error: 'Central Server URL, username, and password are required and must be strings' });
+    let { central_url, pairing_code, username, password } = req.body || {};
+    if (!central_url || !pairing_code || !username || !password ||
+        typeof central_url !== 'string' || typeof pairing_code !== 'string' ||
+        typeof username !== 'string' || typeof password !== 'string') {
+      return res.status(400).json({ error: 'Central Server URL, pairing_code, username, and password are required and must be strings' });
     }
 
-    const { isValidSafeUrl } = require('../utils/inputValidator');
+    const { isValidSafeUrl, isIdentifier } = require('../utils/inputValidator');
     if (!isValidSafeUrl(central_url)) {
       return res.status(400).json({ error: 'Invalid or restricted Central Server URL' });
+    }
+
+    const trimmedUser = username.trim().toLowerCase();
+    if (!isIdentifier(trimmedUser, 3, 32)) {
+      return res.status(400).json({ error: 'Username must be 3-32 characters long and contain only letters, numbers, hyphens, and underscores' });
+    }
+    const pwdError = validatePasswordStrength(password);
+    if (pwdError) {
+      return res.status(400).json({ error: pwdError });
     }
 
     const https = require('https');
@@ -1010,37 +1020,33 @@ async function setupBranchNode(req, res) {
     const agent = new https.Agent({ rejectUnauthorized: false });
 
     const normalizedCentralUrl = central_url.replace(/\/+$/, '');
-    const provisionEndpoint = `${normalizedCentralUrl}/api/aggregators/provision-remote`;
+    const pairEndpoint = `${normalizedCentralUrl}/api/aggregators/pair`;
 
-    // 1. Verify with Central Server
+    // 1. Exchange one-time pairing code with Central Server (never transmits passwords or hashes)
     let centralRes;
     try {
-      centralRes = await axios.post(provisionEndpoint, {
-        username,
-        password
+      centralRes = await axios.post(pairEndpoint, {
+        pairing_code: pairing_code.trim()
       }, {
         httpsAgent: agent,
         timeout: 10000
       });
     } catch (err) {
       const errMsg = err.response?.data?.error || err.message;
-      return res.status(400).json({ error: `Central Server verification failed: ${errMsg}` });
+      return res.status(400).json({ error: `Central Server pairing failed: ${errMsg}` });
     }
 
-    const { aggregator_name, display_name, user: remoteUser } = centralRes.data;
+    const { aggregator_name, api_key } = centralRes.data || {};
+    if (!api_key || !aggregator_name) {
+      return res.status(400).json({ error: 'Invalid pairing response from Central Server' });
+    }
+    const display_name = aggregator_name;
 
     // 2. Initialize local database schema for this branch
     const { initDB } = require('../config/db');
     await initDB();
 
-    const { createAggregatorDatabase } = require('../config/aggregatorDbManager');
-    try {
-      await createAggregatorDatabase(aggregator_name);
-    } catch (e) {
-      console.warn('[Branch Setup] Aggregator DB provisioning note:', e.message);
-    }
-
-    // 3. Ensure remote admin user exists in local database
+    // 3. Create/update local branch admin user with locally hashed password
     await db.query(`
       ALTER TABLE users ADD COLUMN IF NOT EXISTS aggregator_name VARCHAR(255) DEFAULT NULL;
       ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name VARCHAR(255) DEFAULT '';
@@ -1048,28 +1054,27 @@ async function setupBranchNode(req, res) {
       ALTER TABLE settings ADD COLUMN IF NOT EXISTS aggregator_name VARCHAR(255) DEFAULT '';
     `);
 
+    const { hash: pwHash, salt: pwSalt } = await hashPassword(password);
     await db.query(`
       INSERT INTO users (username, password_hash, salt, role, aggregator_name, display_name, force_password_change, created_at)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      VALUES ($1, $2, $3, 'AGGREGATOR_ADMIN', $4, $5, 0, $6)
       ON CONFLICT (username) DO UPDATE SET
         password_hash = EXCLUDED.password_hash,
         salt = EXCLUDED.salt,
-        role = EXCLUDED.role,
+        role = 'AGGREGATOR_ADMIN',
         aggregator_name = EXCLUDED.aggregator_name,
         display_name = EXCLUDED.display_name,
-        force_password_change = EXCLUDED.force_password_change
+        force_password_change = 0
     `, [
-      remoteUser.username,
-      remoteUser.password_hash,
-      remoteUser.salt,
-      remoteUser.role || 'AGGREGATOR_ADMIN',
+      trimmedUser,
+      pwHash,
+      pwSalt,
       aggregator_name,
-      display_name || aggregator_name,
-      remoteUser.force_password_change !== undefined ? remoteUser.force_password_change : 1,
+      display_name,
       Math.floor(Date.now() / 1000)
     ]);
 
-    const localUserRes = await db.query('SELECT * FROM users WHERE username = $1', [remoteUser.username]);
+    const localUserRes = await db.query('SELECT * FROM users WHERE username = $1', [trimmedUser]);
     const localUser = localUserRes.rows[0];
 
     // 4. Update local instance_config and settings

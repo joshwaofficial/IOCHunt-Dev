@@ -194,7 +194,7 @@ async function ingestAgentLogs(req, res) {
 
     const displayTimezone = 'UTC';
     const isAggNode = isAggregator();
-    const aggregatorName = isAggNode ? (process.env.INSTANCE_NAME || 'aggregator') : 'direct';
+    const aggregatorName = isAggNode ? (process.env.AGGREGATOR_NAME || process.env.INSTANCE_NAME || 'aggregator') : 'direct';
 
     const rows = events
       .filter(e => {
@@ -262,7 +262,8 @@ async function ingestAgentLogs(req, res) {
       const persistedRows = await persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, uniqueRows);
 
       // Buffer critical severity logs only on fallback path (bulkWorker handles it on Redis path)
-      const criticalEvents = persistedRows.filter(e => String(e.severity).toLowerCase() === 'critical');
+      // Skip on Aggregator nodes because criticalAlertWorker does not run in aggregator mode
+      const criticalEvents = isAggNode ? [] : persistedRows.filter(e => String(e.severity).toLowerCase() === 'critical');
       if (criticalEvents.length > 0) {
         try {
           const { getRedisClient } = require('../config/redisClient');

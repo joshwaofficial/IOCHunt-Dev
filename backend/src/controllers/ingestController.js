@@ -25,13 +25,13 @@ const batchIngest = async (req, res) => {
     let isAggregatorClient = false;
     let aggregatorName = null;
     let aggResult = await req.queryControlPlane(
-      'SELECT tenant_id as id, status FROM tenants WHERE api_key_hash = $1',
+      'SELECT tenant_id as id, company_name, status FROM tenants WHERE api_key_hash = $1',
       [hash(apiKey)]
     );
 
     if (aggResult.rows.length === 0) {
       aggResult = await req.queryControlPlane(
-        'SELECT name as id, tenant_id, status FROM aggregators WHERE api_key_hash = $1',
+        'SELECT name as id, display_name, tenant_id, status FROM aggregators WHERE api_key_hash = $1',
         [hash(apiKey)]
       );
       if (aggResult.rows.length > 0) {
@@ -91,7 +91,7 @@ const batchIngest = async (req, res) => {
       return res.status(400).json({ error: 'Batch limits exceeded (max 10000 events, 5000 machines)' });
     }
 
-    // 3. Bulk insert events
+    // 3. Bulk insert events (explicitly tagged with _type for deterministic bulkWorker routing)
     if (data.events.length > 0) {
       await publishToStream('ingest:agent', req.tenantId, data.events.map(e => {
         let sev = e.severity;
@@ -102,6 +102,7 @@ const batchIngest = async (req, res) => {
         }
         return {
           ...e,
+          _type: 'event',
           severity: sev,
           aggregator_name: isAggregatorClient ? aggregatorName : (e.aggregator_name || 'direct'),
           ts: normalizeToUTC(e.ts) || new Date()
@@ -109,19 +110,21 @@ const batchIngest = async (req, res) => {
       }));
     }
 
-    // 4. Ingest firewall events
+    // 4. Ingest firewall events (route via ingest:syslog + explicit _type tag)
     if (data.fw_events && data.fw_events.length > 0) {
-      await publishToStream('ingest:agent', req.tenantId, data.fw_events.map(e => ({
+      await publishToStream('ingest:syslog', req.tenantId, data.fw_events.map(e => ({
         ...e,
+        _type: 'fw_event',
         aggregator_name: isAggregatorClient ? aggregatorName : (e.aggregator_name || 'direct'),
         ts: normalizeToUTC(e.ts) || new Date()
       })));
     }
 
-    // 5. Ingest machines
+    // 5. Ingest machines (explicitly tagged with _type: 'machine')
     if (data.machines && data.machines.length > 0) {
       await publishToStream('ingest:agent', req.tenantId, data.machines.map(m => ({
         ...m,
+        _type: 'machine',
         aggregator_name: isAggregatorClient ? aggregatorName : (m.aggregator_name || 'direct')
       })));
     }
@@ -179,24 +182,36 @@ const batchIngest = async (req, res) => {
       }
     }
 
-    // 7. Update aggregator heartbeat
+    // 7. Update aggregator heartbeat in control plane registry
     const totalAgents = data.total_agents !== undefined ? data.total_agents : data.machines.length;
-    // Removing the aggregators table update since it is now in the control plane
+    if (isAggregatorClient && aggregatorName) {
+      await req.queryControlPlane(
+        'UPDATE aggregators SET last_sync = NOW(), agent_count = $1 WHERE name = $2',
+        [totalAgents, aggregatorName]
+      ).catch((hbErr) => {
+        console.warn('[IngestController] Failed to update aggregator heartbeat:', hbErr.message);
+      });
+    }
 
-    // 7. SSE Broadcast (scoped to tenant)
+    // 8. SSE Broadcast (scoped to tenant with accurate aggregator_name & display name)
     data.events.forEach(e => {
       if (e.severity === 'critical' || e.severity === 'high') {
-        sseBroadcaster.broadcast('new_event', { ...e, aggregator_name: 'direct' }, req.tenantId);
+        sseBroadcaster.broadcast(
+          'new_event',
+          { ...e, aggregator_name: isAggregatorClient ? aggregatorName : (e.aggregator_name || 'direct') },
+          req.tenantId
+        );
       }
     });
 
     sseBroadcaster.broadcast('aggregator_update', {
-      name: tenant.company_name,
+      name: isAggregatorClient ? (tenant.display_name || aggregatorName) : (tenant.company_name || tenant.id),
+      aggregator_name: isAggregatorClient ? aggregatorName : 'direct',
       last_sync: new Date(),
       agent_count: totalAgents
     }, req.tenantId);
 
-    // 8. Fetch global policies and groups to send back to aggregator
+    // 9. Fetch global policies and groups to send back to aggregator
     const globalPoliciesRes = await req.queryTenant('SELECT machine, policy_json, updated_at FROM policies WHERE policy_json IS NOT NULL');
     const polGroupsRes = await req.queryTenant('SELECT id, name, policy_json, updated_at FROM pol_groups');
     const machineGroupsRes = await req.queryTenant('SELECT machine, group_id FROM machine_groups');

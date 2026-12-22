@@ -1,14 +1,19 @@
 const Event = require('../models/Event');
+const appMode = require('../config/appMode');
 const { parseAdEvent, parseMaliciousEvent, parseUsbEvent, parseUserEvent, parseNetworkEvent } = require('../utils/eventParsers');
 const { parseSafeInt } = require('../utils/inputValidator');
 
 /**
  * Resolves the effective aggregator to query based on user role and request query parameters.
- * - If Central Server: Admins can view all (null) or filter by query.aggregator
- * - If Aggregator Admin: Can ONLY view their own aggregator_name
+ * - On an Aggregator node: returns query.aggregator or null (the isolated local DB holds only this node's events)
+ * - On Central Server: Admins can view all (null) or filter by query.aggregator
+ * - If Aggregator Admin on Central Server: Can ONLY view their own aggregator_name
  */
 function getEffectiveAggregator(req) {
-  if (req.session && req.session.role === 'AGGREGATOR_ADMIN') {
+  if (appMode.isAggregator()) {
+    return req.query.aggregator || null;
+  }
+  if (req.session && req.session.role?.toUpperCase() === 'AGGREGATOR_ADMIN' && req.session.aggregator_name) {
     return req.session.aggregator_name;
   }
   return req.query.aggregator || null;

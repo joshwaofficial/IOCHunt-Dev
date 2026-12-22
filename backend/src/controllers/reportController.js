@@ -729,7 +729,7 @@ const generateFirewallReport = async (req, res) => {
       SELECT *
       FROM fw_events ${whereClause}
       ORDER BY ts DESC
-      LIMIT $${pIdx}
+      LIMIT $${idx}
     `, [...params, safeLimit])).rows;
 
     const connRows = rawConnRows.map(r => ({

@@ -17,6 +17,9 @@ router.post('/generate-code', requireSession, requireAdmin, aggregatorController
 // Aggregator node consuming pairing code (public/unauthenticated endpoint)
 router.post('/pair', aggregatorPairLimiter, aggregatorController.pair);
 
+// Aggregator node disconnecting itself (authenticated via x-aggregator-key)
+router.post('/disconnect', aggregatorPairLimiter, aggregatorController.disconnectAggregator);
+
 
 // Admin listing aggregators & health
 router.get('/', requireSession, requireAdmin, aggregatorController.getAggregators);

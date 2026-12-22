@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import axios from 'axios';
 import { TIMEZONES } from '../utils/timezones';
 
 
@@ -19,13 +20,13 @@ export default function FirewallSourcesModal({ isOpen, onClose }) {
 
   const loadSources = async () => {
     setLoading(true);
+    setError('');
     try {
-      const res = await fetch('/api/fw/sources');
-      const data = await res.json();
-      setSources(Array.isArray(data) ? data : []);
+      const res = await axios.get('/api/fw-sources');
+      setSources(Array.isArray(res.data) ? res.data : []);
     } catch (e) {
       console.error(e);
-      setError('Failed to load sources');
+      setError(e.response?.data?.error || 'Failed to load sources');
     }
     setLoading(false);
   };
@@ -38,40 +39,33 @@ export default function FirewallSourcesModal({ isOpen, onClose }) {
     }
 
     try {
-      const res = await fetch('/api/fw/sources', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, log_path: path, source_timezone: tz })
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'Failed to add source.');
-        return;
-      }
+      await axios.post('/api/fw-sources', { name, log_path: path, source_timezone: tz });
       setName('');
       setPath('');
       loadSources();
     } catch (e) {
-      setError(e.message);
+      setError(e.response?.data?.error || e.message || 'Failed to add source.');
     }
   };
 
   const toggleSource = async (id) => {
     try {
-      await fetch(`/api/fw/sources/${id}/toggle`, { method: 'PATCH' });
+      await axios.patch(`/api/fw-sources/${id}/toggle`);
       loadSources();
     } catch (e) {
       console.error(e);
+      setError(e.response?.data?.error || 'Failed to toggle source');
     }
   };
 
   const deleteSource = async (id) => {
     if (!window.confirm('Remove this log source?')) return;
     try {
-      await fetch(`/api/fw/sources/${id}`, { method: 'DELETE' });
+      await axios.delete(`/api/fw-sources/${id}`);
       loadSources();
     } catch (e) {
       console.error(e);
+      setError(e.response?.data?.error || 'Failed to delete source');
     }
   };
 

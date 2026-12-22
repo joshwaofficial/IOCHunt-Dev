@@ -108,10 +108,10 @@ async function processBatch(streamKey, messages) {
       }
       tenantGroups[tenantId].msgIds.push(msgId);
       
-      // Determine event type based on streamKey and payload fields
-      if (streamKey === 'ingest:syslog' || (payload.src_ip && payload.action && (payload.dst_ip || payload.devname || payload.proto))) {
+      // Determine event type: prefer explicit _type tag, fallback to field sniffing for in-flight legacy messages
+      if (payload._type === 'fw_event' || (!payload._type && (streamKey === 'ingest:syslog' || (payload.src_ip && payload.action && (payload.dst_ip || payload.devname || payload.proto))))) {
         tenantGroups[tenantId].fw_events.push(payload);
-      } else if (payload._type === 'agent_heartbeat' || payload.os || payload.first_seen) {
+      } else if (payload._type === 'agent_heartbeat' || payload._type === 'machine' || (!payload._type && (payload.os || payload.first_seen))) {
         tenantGroups[tenantId].machines.push(payload);
       } else {
         tenantGroups[tenantId].events.push(payload);
@@ -386,7 +386,7 @@ async function processBatch(streamKey, messages) {
         ackedMessageIds.push(...data.msgIds);
       }
 
-      if (aggMode && data.events.length > 0) {
+      if (aggMode && (data.events.length > 0 || (data.fw_events && data.fw_events.length > 0))) {
         try {
           const syncService = require('../modules/aggregator/services/syncService');
           syncService.triggerSync();
@@ -394,7 +394,8 @@ async function processBatch(streamKey, messages) {
       }
 
       // Buffer critical severity logs for SOC email notification background worker
-      const criticalEvents = data.events.filter(e => String(e.severity).toLowerCase() === 'critical');
+      // Skip on Aggregator nodes because criticalAlertWorker does not run in aggregator mode
+      const criticalEvents = aggMode ? [] : data.events.filter(e => String(e.severity).toLowerCase() === 'critical');
 
       if (criticalEvents.length > 0) {
         try {

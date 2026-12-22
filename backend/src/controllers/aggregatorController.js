@@ -352,11 +352,37 @@ const deleteAggregator = async (req, res) => {
   }
 };
 
+/**
+ * Branch Aggregator notifies Central Server that it is disconnecting.
+ * Authenticated via the aggregator's own x-aggregator-key.
+ */
+const disconnectAggregator = async (req, res) => {
+  try {
+    const rawKey = req.headers['x-aggregator-key'] || req.headers['x-api-key'];
+    if (!rawKey || typeof rawKey !== 'string' || !rawKey.trim()) {
+      return res.status(401).json({ error: 'Missing aggregator API key' });
+    }
+    const keyHash = hash(rawKey.trim());
+    const result = await db.query(
+      "UPDATE aggregators SET status = 'disconnected', api_key_hash = NULL WHERE api_key_hash = $1 RETURNING name",
+      [keyHash]
+    );
+    if (result.rowCount === 0) {
+      return res.status(401).json({ error: 'Invalid aggregator API key' });
+    }
+    res.json({ success: true, name: result.rows[0].name, status: 'disconnected' });
+  } catch (error) {
+    console.error('[Disconnect Aggregator Error]', error);
+    res.status(500).json({ error: 'Server error' });
+  }
+};
+
 module.exports = {
   createAggregator,
 
   generateCode,
   pair,
+  disconnectAggregator,
   getAggregators,
   getAggregatorLogs,
   deleteAggregator

@@ -404,6 +404,7 @@ function getTableSchemaSQL() {
       retention_fw_days INTEGER DEFAULT 30,
       last_cleanup_at TIMESTAMP,
       last_cleanup_count INTEGER DEFAULT 0,
+      last_sync_at TIMESTAMP,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -490,6 +491,7 @@ const initDB = async (retries = 10, delay = 3000) => {
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_fw_days INTEGER DEFAULT 30;
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_at TIMESTAMP;
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_count INTEGER DEFAULT 0;
+          ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_sync_at TIMESTAMP;
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS threat_intel_config TEXT DEFAULT '{}';
           CREATE TABLE IF NOT EXISTS threat_intel_iocs (
             id BIGSERIAL PRIMARY KEY,
@@ -716,7 +718,7 @@ const initDB = async (retries = 10, delay = 3000) => {
           }
         } else {
           // Branch Aggregator Administrator Seeding
-          const branchName = process.env.INSTANCE_NAME || 'branch';
+          const branchName = process.env.AGGREGATOR_NAME || process.env.INSTANCE_NAME || 'aggregator';
           const defaultUsername = 'admin'; // Changed to standard admin
           const userRes = await client.query("SELECT * FROM users WHERE role='AGGREGATOR_ADMIN'");
           if (userRes.rows.length === 0) {

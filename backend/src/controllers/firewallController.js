@@ -660,6 +660,10 @@ exports.ingestSyslog = async (req, res) => {
     if (rows.length > 0) {
       if (appMode.isAggregator()) {
         await batchIngestFw(rows);
+        try {
+          const { triggerSync } = require('../modules/aggregator/services/syncService');
+          triggerSync();
+        } catch (_) {}
       } else {
         await publishToStream('ingest:syslog', tenantId, rows);
       }

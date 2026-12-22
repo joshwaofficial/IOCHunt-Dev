@@ -15,10 +15,11 @@ const getSettings = async (req, res) => {
       ALTER TABLE settings ADD COLUMN IF NOT EXISTS retention_fw_days INTEGER DEFAULT 30;
       ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_at TIMESTAMP;
       ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_count INTEGER DEFAULT 0;
+      ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_sync_at TIMESTAMP;
     `).catch(() => {});
 
     const result = await pool.query(
-      'SELECT central_server_url, updated_at, local_retention_days, retention_events_days, retention_fw_days, last_cleanup_at, last_cleanup_count FROM settings LIMIT 1'
+      'SELECT central_server_url, updated_at, last_sync_at, local_retention_days, retention_events_days, retention_fw_days, last_cleanup_at, last_cleanup_count FROM settings LIMIT 1'
     );
     const settings = result.rows.length > 0 ? result.rows[0] : null;
     
@@ -29,15 +30,16 @@ const getSettings = async (req, res) => {
     };
 
     if (settings && settings.central_server_url) {
-      // Get total events as a proxy for events forwarded
+      // Get total forwarded events count
       const eventCount = await pool.query('SELECT COUNT(*) FROM events WHERE is_forwarded = TRUE');
       stats.events_forwarded = parseInt(eventCount.rows[0]?.count || 0, 10);
-      stats.last_sync = settings.updated_at;
+      stats.last_sync = settings.last_sync_at || null;
       stats.status = 'Active';
     }
 
     res.json({ 
       central_server_url: settings?.central_server_url || '',
+      last_sync_at: settings?.last_sync_at || null,
       local_retention_days: settings?.local_retention_days || 30,
       retention_events_days: settings?.retention_events_days || settings?.local_retention_days || 30,
       retention_fw_days: settings?.retention_fw_days || 30,
@@ -103,17 +105,24 @@ const pairCentral = async (req, res) => {
 const disconnectCentral = async (req, res) => {
   try {
     const pool = getDbForRequest(req);
-    await pool.query('UPDATE settings SET central_server_url = NULL, central_api_key = NULL');
-    
-    // Also update Central Server status if aggregator name known
-    const aggName = req.session?.aggregator_name || req.user?.aggregator_name;
-    if (aggName) {
+    const currentRes = await pool.query('SELECT central_server_url, central_api_key FROM settings LIMIT 1');
+    const current = currentRes.rows[0];
+
+    // Best-effort notification to Central Server so it marks this aggregator disconnected/pending
+    if (current?.central_server_url && current?.central_api_key) {
+      const cleanUrl = current.central_server_url.trim().replace(/\/$/, '');
       try {
-        await db.query('UPDATE aggregators SET status = $1 WHERE name = $2', ['pending', aggName]);
+        await axios.post(`${cleanUrl}/api/aggregators/disconnect`, {}, {
+          headers: { 'x-aggregator-key': current.central_api_key },
+          httpsAgent,
+          timeout: 8000
+        });
       } catch (e) {
-        console.warn('[Settings] Failed to update central status on disconnect:', e.message);
+        console.warn('[Settings] Failed to notify Central Server on disconnect:', e.response?.data || e.message);
       }
     }
+
+    await pool.query('UPDATE settings SET central_server_url = NULL, central_api_key = NULL, last_sync_at = NULL');
 
     res.json({ success: true, message: 'Disconnected from Central Server' });
   } catch (error) {

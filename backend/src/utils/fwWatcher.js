@@ -19,13 +19,19 @@ async function batchIngestFw(rows, tenantId = null) {
   if (!rows || rows.length === 0) return;
 
   let pool = db;
+  let isAgg = false;
   try {
     const appMode = require('../config/appMode');
-    if (!appMode.isAggregator() && !appMode.isOnPrem() && tenantId && tenantId !== 'default' && tenantId !== 'iochunt-default') {
+    isAgg = appMode.isAggregator();
+    if (!isAgg && !appMode.isOnPrem() && tenantId && tenantId !== 'default' && tenantId !== 'iochunt-default') {
       const tenantDbManager = require('../config/tenantDbManager');
       pool = await tenantDbManager.getTenantPool(tenantId);
     }
   } catch (_) {}
+
+  const defaultAggName = isAgg
+    ? (process.env.AGGREGATOR_NAME || process.env.INSTANCE_NAME || 'aggregator')
+    : 'direct';
 
   const client = await pool.connect();
   try {
@@ -37,8 +43,9 @@ async function batchIngestFw(rows, tenantId = null) {
       const params = [];
       let pIdx = 1;
       for (const r of slice) {
-        vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+        vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
         params.push(
+          r.aggregator_name || defaultAggName,
           r.ts, r.devname, r.src_ip, r.src_port, r.dst_ip, r.dst_port, r.action, r.service, r.policy,
           r.proto, r.src_country, r.dst_country, r.sent_bytes, r.rcv_bytes, r.duration, r.session_id, r.severity, r.raw,
           r.fw_user || '', r.fw_ui || '', r.msg || '', r.subtype || '', r.log_type || '',
@@ -47,7 +54,7 @@ async function batchIngestFw(rows, tenantId = null) {
       }
       await client.query(`
         INSERT INTO fw_events (
-          ts, devname, src_ip, src_port, dst_ip, dst_port, action, service, policy,
+          aggregator_name, ts, devname, src_ip, src_port, dst_ip, dst_port, action, service, policy,
           proto, src_country, dst_country, sent_bytes, rcv_bytes, duration, session_id, severity, raw,
           fw_user, fw_ui, msg, subtype, log_type, cfgpath, cfgobj, cfgattr, logdesc
         ) VALUES ${vals.join(', ')}
@@ -243,6 +250,10 @@ function readNewLinesFromSource(src) {
         await db.query(updateSourceSql, [newSize, Math.floor(Date.now() / 1000), rows.length, src.id]);
         if (rows.length) {
           await batchIngestFw(rows);
+          try {
+            const { triggerSync } = require('../modules/aggregator/services/syncService');
+            triggerSync();
+          } catch (_) {}
         }
       } catch (err) {
         console.error(`[WATCHER:${src.name}] db error:`, err.message);

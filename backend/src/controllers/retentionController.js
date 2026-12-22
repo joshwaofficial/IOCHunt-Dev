@@ -267,9 +267,12 @@ const updateRetentionPolicy = async (req, res) => {
 
     await ensureRetentionSchema();
 
-    if (target === 'central_tenant') {
-      // ── Tenant-Isolated Workspace Retention Policy ──
-      const qTenant = req.queryTenant || db.query.bind(db);
+    const isAggNode = appMode.isAggregator();
+
+    if (target === 'central_tenant' || isAggNode) {
+      // ── Tenant-Isolated Workspace or Local Aggregator Retention Policy ──
+      const qTenant = isAggNode ? db.query.bind(db) : (req.queryTenant || db.query.bind(db));
+      const scopeLabel = isAggNode ? 'Aggregator Node' : 'Central Server';
       await qTenant(`
         CREATE TABLE IF NOT EXISTS settings (
           id SERIAL PRIMARY KEY,
@@ -324,7 +327,7 @@ const updateRetentionPolicy = async (req, res) => {
           severity: SEVERITY.INFO,
           user: req.session?.username || 'system',
           detail: {
-            target: 'central_tenant',
+            target: isAggNode ? target : 'central_tenant',
             retention_general_days: finalGeneral,
             retention_events_days: finalEv,
             retention_fw_days: finalFw
@@ -333,14 +336,14 @@ const updateRetentionPolicy = async (req, res) => {
       }
 
       const targetTypeMsg = evDays !== null && fwDays === null
-        ? `Central Server: Endpoint Events retention policy saved (${finalEv}d)`
+        ? `${scopeLabel}: Endpoint Events retention policy saved (${finalEv}d)`
         : (fwDays !== null && evDays === null
-          ? `Central Server: Firewall Logs retention policy saved (${finalFw}d)`
-          : `Central Server: Retention policies updated: Events (${finalEv}d), Firewall (${finalFw}d)`);
+          ? `${scopeLabel}: Firewall Logs retention policy saved (${finalFw}d)`
+          : `${scopeLabel}: Retention policies updated: Events (${finalEv}d), Firewall (${finalFw}d)`);
 
       return res.json({
         success: true,
-        target: 'central_tenant',
+        target: isAggNode ? target : 'central_tenant',
         local_retention_days: finalGeneral,
         retention_events_days: finalEv,
         retention_fw_days: finalFw,
@@ -480,14 +483,16 @@ const purgeExpiredData = async (req, res) => {
 
     const target = (rawTarget || 'central_tenant').toLowerCase().trim();
 
+    const isAggNode = appMode.isAggregator();
     let deletedEvents = 0;
     let deletedFw = 0;
 
-    if (target === 'central_tenant') {
-      // Purge Central Server Tenant Database
+    if (target === 'central_tenant' || isAggNode) {
+      // Purge Central Server Tenant Database or Local Aggregator Database
+      const qTarget = isAggNode ? db.query.bind(db) : req.queryTenant;
       try {
         if (logType === 'events' || logType === 'all') {
-          const evRes = await req.queryTenant(
+          const evRes = await qTarget(
             "DELETE FROM events WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
             [days]
           );
@@ -495,26 +500,29 @@ const purgeExpiredData = async (req, res) => {
         }
 
         if (logType === 'firewall' || logType === 'all') {
-          const fwRes = await req.queryTenant(
+          const fwRes = await qTarget(
             "DELETE FROM fw_events WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
             [days]
           );
-          await req.queryTenant(
+          await qTarget(
             "DELETE FROM threat_retrohunt_matches WHERE ts < (NOW() - INTERVAL '1 day' * $1)",
             [days]
           ).catch(() => {});
           deletedFw += fwRes.rowCount || 0;
         }
       } catch (err) {
-        console.error('[Purge Central Tenant DB Error]', err.message);
-        return res.status(500).json({ error: 'Failed to purge central tenant data: ' + err.message });
+        console.error('[Purge Target DB Error]', err.message);
+        return res.status(500).json({ error: 'Failed to purge expired data: ' + err.message });
       }
 
-      // Record last cleanup statistics in this tenant's own settings table
-      await req.queryTenant(
-        'UPDATE settings SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = 1',
-        [deletedEvents + deletedFw]
-      ).catch(() => {});
+      // Record last cleanup statistics in the target settings table using its actual row id
+      const sRow = await qTarget('SELECT id FROM settings LIMIT 1').catch(() => ({ rows: [] }));
+      if (sRow.rows.length > 0) {
+        await qTarget(
+          'UPDATE settings SET last_cleanup_at = CURRENT_TIMESTAMP, last_cleanup_count = $1 WHERE id = $2',
+          [deletedEvents + deletedFw, sRow.rows[0].id]
+        ).catch(() => {});
+      }
     } else {
       // Purge Branch Aggregator Database
       let branchDbs = [];

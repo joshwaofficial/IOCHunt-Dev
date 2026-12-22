@@ -158,7 +158,7 @@ async function syncQueueToCentral() {
           }
         }
         
-        if (machine_groups && machine_groups.length > 0) {
+        if (Array.isArray(machine_groups)) {
           await client.query('TRUNCATE machine_groups');
           for (const mg of machine_groups) {
             await client.query(`
@@ -186,7 +186,7 @@ async function syncQueueToCentral() {
         }
       }
 
-      // 6. Mark as forwarded
+      // 6. Mark as forwarded and persist real last_sync_at timestamp
       if (events.length > 0) {
         const eventIds = events.map(e => e.id);
         await client.query('UPDATE events SET is_forwarded = TRUE WHERE id = ANY($1)', [eventIds]);
@@ -195,6 +195,8 @@ async function syncQueueToCentral() {
         const fwEventIds = fw_events.map(e => e.id);
         await client.query('UPDATE fw_events SET is_forwarded = TRUE WHERE id = ANY($1)', [fwEventIds]);
       }
+      await client.query('ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_sync_at TIMESTAMP').catch(() => {});
+      await client.query('UPDATE settings SET last_sync_at = CURRENT_TIMESTAMP').catch(() => {});
 
       // If we pulled less than BATCH_SIZE, the database is completely drained!
       if (events.length < BATCH_SIZE && fw_events.length < BATCH_SIZE) {

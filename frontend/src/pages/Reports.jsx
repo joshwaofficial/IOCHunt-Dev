@@ -239,25 +239,31 @@ export default function Reports() {
   const exportAllCsv = (type = 'events') => {
     const params = new URLSearchParams({ type });
     if (type === 'firewall') {
-      if (fwRange === 'custom' && fwFromDate && fwToDate) {
-        params.set('from_date', fwFromDate);
-        params.set('to_date', fwToDate);
+      if (fwFilters.duration === 'custom' && fwFilters.from_date && fwFilters.to_date) {
+        params.set('from_date', fwFilters.from_date);
+        params.set('to_date', fwFilters.to_date);
       } else {
-        params.set('duration', fwRange || '24');
+        params.set('duration', fwFilters.duration || '24');
       }
-      if (fwDevice) params.set('machine', fwDevice);
-      if (fwAggregator && fwAggregator !== 'All Aggregators') params.set('aggregator', fwAggregator);
-      if (fwSeverity) params.set('severity', fwSeverity);
+      if (fwFilters.device) params.set('machine', fwFilters.device);
+      if (Array.isArray(fwFilters.aggregator) && fwFilters.aggregator.length > 0) {
+        params.set('aggregator', fwFilters.aggregator.join(','));
+      }
+      if (fwFilters.severity) params.set('severity', fwFilters.severity);
     } else {
-      if (duration === 'custom' && customFrom && customTo) {
-        params.set('from_date', customFrom);
-        params.set('to_date', customTo);
+      if (filters.duration === 'custom' && filters.from_date && filters.to_date) {
+        params.set('from_date', filters.from_date);
+        params.set('to_date', filters.to_date);
       } else {
-        params.set('duration', duration || '24');
+        params.set('duration', filters.duration || '24');
       }
-      if (machine) params.set('machine', machine);
-      if (aggregator && aggregator !== 'All Aggregators') params.set('aggregator', aggregator);
-      if (severity && severity.length === 1) params.set('severity', severity[0]);
+      if (filters.machine) params.set('machine', filters.machine);
+      if (Array.isArray(filters.aggregator) && filters.aggregator.length > 0) {
+        params.set('aggregator', filters.aggregator.join(','));
+      }
+      if (Array.isArray(filters.severity) && filters.severity.length === 1) {
+        params.set('severity', filters.severity[0]);
+      }
     }
     window.open(`/api/reports/export-csv?${params.toString()}`, '_blank');
   };

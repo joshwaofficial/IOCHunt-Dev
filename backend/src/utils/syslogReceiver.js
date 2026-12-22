@@ -40,6 +40,10 @@ function startListenerOnPort(port, tenantId) {
       if (appMode.isAggregator()) {
         try {
           await batchIngestFw(rows);
+          try {
+            const { triggerSync } = require('../modules/aggregator/services/syncService');
+            triggerSync();
+          } catch (_) {}
         } catch (dbErr) {
           console.error(`[SYSLOG] Direct DB insert failed on aggregator:`, dbErr.message);
         }
