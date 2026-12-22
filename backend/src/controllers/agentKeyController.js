@@ -12,6 +12,7 @@ const {
 const { logSecurityEvent, EVENTS, SEVERITY } = require('../utils/securityLogger');
 const { isInteger, isString, sanitizeText, isEmail, escapeHtml, sanitizeCsvCell } = require('../utils/inputValidator');
 const { getSmtpConfig, createTransporter } = require('../utils/emailHelper');
+const appMode = require('../config/appMode');
 
 /**
  * Bulk generate unique agent keys
@@ -306,14 +307,14 @@ async function emailKeys(req, res) {
       </div>
 
       <p style="font-size: 13px; color: #cbd5e1; line-height: 1.6; margin-top: 0;">
-        Hello, this is an automated dispatch from the <strong>IOC Hunt Central Server</strong>.
+        Hello, this is an automated dispatch from the <strong>${appMode.isAggregator() ? 'IOC Hunt Branch Aggregator' : 'IOC Hunt Central Server'}</strong>.
         A batch of <strong>${keys.length} cryptographic agent authentication keys</strong> has been provisioned by administrator <strong>${escapeHtml(username)}</strong>.
       </p>
 
       <div class="alert-box">
         <strong>SECURITY PROTOCOL &bull; CONFIDENTIAL</strong>
         <p>
-          The attached CSV file contains raw, plaintext API keys. The Central Server computes and stores only one-way SHA-256 hashes—these keys <strong>cannot be viewed or regenerated again</strong> from the server dashboard. Save the attached keyfile securely.
+          The attached CSV file contains raw, plaintext API keys. The ${appMode.isAggregator() ? 'Branch Aggregator' : 'Central Server'} computes and stores only one-way SHA-256 hashes—these keys <strong>cannot be viewed or regenerated again</strong> from the server dashboard. Save the attached keyfile securely.
         </p>
       </div>
 

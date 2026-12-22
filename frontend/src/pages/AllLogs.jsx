@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useFilter, usePageFilters } from '../context/FilterContext';
+import { useInstance } from '../context/InstanceContext';
 import { useThreatStore } from '../store/useThreatStore';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 
@@ -63,6 +64,7 @@ export default function AllLogs() {
     if (customTo) localStorage.setItem('iochunt-logs-to', customTo);
   }, [customTo]);
   
+  const { isCentral } = useInstance();
   const [aggregators, setAggregators] = useState([]);
   const [availableMachines, setAvailableMachines] = useState([]);
   
@@ -91,6 +93,7 @@ export default function AllLogs() {
 
   useEffect(() => {
     const fetchAggregators = async () => {
+      if (!isCentral()) return;
       try {
         const aggRes = await axios.get('/api/aggregators');
         const list = aggRes.data.data || aggRes.data || [];
@@ -102,7 +105,7 @@ export default function AllLogs() {
       }
     };
     fetchAggregators();
-  }, []);
+  }, [isCentral]);
 
   // Fetch machines for dropdown
   useEffect(() => {
@@ -268,12 +271,14 @@ export default function AllLogs() {
               </div>
             )}
             
-            <select value={branchFilter} onChange={(e) => { setBranchFilter(e.target.value); setPage(1); setMachine(''); }} style={{ background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontFamily: 'var(--sans)', cursor: 'pointer', outline: 'none', transition: 'border 0.2s' }}>
-               <option value="">All Branches</option>
-               {aggregators.map(a => (
-                 <option key={a.name || a.id} value={a.name}>{a.display_name || a.name}</option>
-               ))}
-            </select>
+            {isCentral() && aggregators.length > 0 && (
+              <select value={branchFilter} onChange={(e) => { setBranchFilter(e.target.value); setPage(1); setMachine(''); }} style={{ background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontFamily: 'var(--sans)', cursor: 'pointer', outline: 'none', transition: 'border 0.2s' }}>
+                 <option value="">All Branches</option>
+                 {aggregators.map(a => (
+                   <option key={a.name || a.id} value={a.name}>{a.display_name || a.name}</option>
+                 ))}
+              </select>
+            )}
             
             <select value={machine} onChange={(e) => { setMachine(e.target.value); setPage(1); }} style={{ background: 'var(--bg)', color: 'var(--text)', border: '1px solid var(--border)', borderRadius: '8px', padding: '6px 12px', fontSize: '12px', fontFamily: 'var(--sans)', cursor: 'pointer', outline: 'none', transition: 'border 0.2s' }}>
                <option value="">All Machines</option>

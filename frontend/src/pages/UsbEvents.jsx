@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { useFilter, usePageFilters } from '../context/FilterContext';
+import { useInstance } from '../context/InstanceContext';
 import { getTodayStartAndEnd } from '../utils/dateUtils';
 import PremiumCard from '../components/PremiumCard';
 
@@ -51,6 +52,7 @@ export default function UsbEvents() {
     return isoStr.replace('T', ' ').slice(0, 19);
   }
   
+  const { isCentral } = useInstance();
   const [aggregators, setAggregators] = useState([]);
   const [availableMachines, setAvailableMachines] = useState([]);
   
@@ -90,6 +92,7 @@ export default function UsbEvents() {
 
   useEffect(() => {
     const fetchAggregators = async () => {
+      if (!isCentral()) return;
       try {
         const aggRes = await axios.get('/api/aggregators');
         setAggregators(aggRes.data.data || aggRes.data || []);
@@ -98,7 +101,7 @@ export default function UsbEvents() {
       }
     };
     fetchAggregators();
-  }, []);
+  }, [isCentral]);
 
   useEffect(() => {
     const fetchMachines = async () => {
@@ -281,16 +284,18 @@ export default function UsbEvents() {
           </div>
         )}
         
-        <select 
-          value={branchFilter} 
-          onChange={(e) => { setBranchFilter(e.target.value); setPage(1); setMachine(''); }}
-          style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: 'var(--text)', outline: 'none', cursor: 'pointer' }}
-        >
-          <option value="">All Branches</option>
-          {aggregators.map(a => (
-            <option key={a.name} value={a.name}>{a.name}</option>
-          ))}
-        </select>
+        {isCentral() && aggregators.length > 0 && (
+          <select 
+            value={branchFilter} 
+            onChange={(e) => { setBranchFilter(e.target.value); setPage(1); setMachine(''); }}
+            style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: 'var(--text)', outline: 'none', cursor: 'pointer' }}
+          >
+            <option value="">All Branches</option>
+            {aggregators.map(a => (
+              <option key={a.name} value={a.name}>{a.name}</option>
+            ))}
+          </select>
+        )}
         
         <select 
           value={machine} 

@@ -26,7 +26,7 @@ export default function Dashboard() {
   const { range, machine, setMachine, aggregator } = useFilter();
   const { isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
-  const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role !== 'AGGREGATOR_ADMIN';
+  const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role?.toUpperCase() !== 'AGGREGATOR_ADMIN';
   const navigate = useNavigate();
   const [showCriticalModal, setShowCriticalModal] = useState(false);
 

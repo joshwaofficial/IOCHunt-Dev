@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import axios from 'axios';
 import { toast } from 'react-hot-toast';
 import { useAuth } from '../context/AuthContext';
+import { useInstance } from '../context/InstanceContext';
 
 const formatLocalTime = (val) => {
   if (!val) return '—';
@@ -16,6 +17,7 @@ const formatLocalTime = (val) => {
 
 export default function AgentKeys() {
   const { user } = useAuth();
+  const { isAggregator } = useInstance();
   const isAdmin = user?.role?.toLowerCase().includes('admin') || user?.role?.toLowerCase().includes('superadmin');
 
   // Keys & Stats
@@ -1460,7 +1462,8 @@ export default function AgentKeys() {
                 </button>
               </div>
 
-              {/* Enterprise SMTP Delivery Card */}
+              {/* Enterprise SMTP Delivery Card (Central Server only — /api/smtp is disabled on Aggregators) */}
+              {!isAggregator() && (
               <div style={{
                 background: 'var(--surface2)',
                 border: '1px solid var(--border)',
@@ -1542,6 +1545,7 @@ export default function AgentKeys() {
                   </button>
                 </div>
               </div>
+              )}
 
               {/* Scrollable Keys Preview */}
               <div>

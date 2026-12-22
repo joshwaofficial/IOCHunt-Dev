@@ -58,7 +58,7 @@ export default function MaliciousActivity() {
 
   const { isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
-  const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role !== 'AGGREGATOR_ADMIN';
+  const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role?.toUpperCase() !== 'AGGREGATOR_ADMIN';
 
   const [data, setData] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -312,16 +312,18 @@ export default function MaliciousActivity() {
           </div>
         )}
         
-        <select 
-          value={branchFilter} 
-          onChange={(e) => { setBranchFilter(e.target.value); setPage(1); setMachine(''); }}
-          style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: 'var(--text)', outline: 'none', cursor: 'pointer' }}
-        >
-          <option value="">All Branches</option>
-          {aggregators.map(a => (
-            <option key={a.name} value={a.name}>{a.name}</option>
-          ))}
-        </select>
+        {isCentral() && aggregators.length > 0 && (
+          <select 
+            value={branchFilter} 
+            onChange={(e) => { setBranchFilter(e.target.value); setPage(1); setMachine(''); }}
+            style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '8px 12px', fontSize: '12px', color: 'var(--text)', outline: 'none', cursor: 'pointer' }}
+          >
+            <option value="">All Branches</option>
+            {aggregators.map(a => (
+              <option key={a.name} value={a.name}>{a.name}</option>
+            ))}
+          </select>
+        )}
         
         <select 
           value={machine} 

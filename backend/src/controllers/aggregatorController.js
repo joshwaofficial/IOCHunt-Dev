@@ -116,8 +116,7 @@ const generateCode = async (req, res) => {
       return res.status(409).json({ error: 'Aggregator name belongs to another tenant' });
     }
 
-    // Ensure database exists
-    const dbInfo = await createAggregatorDatabase(safeName);
+    const dbName = `iochunt_agg_${safeName}`;
 
     const pairingCode = 'PAIR-' + crypto.randomBytes(6).toString('hex').toUpperCase().match(/.{4}/g).join('-');
     const expires = new Date();
@@ -142,7 +141,7 @@ const generateCode = async (req, res) => {
       tenantId,
       hash(pairingCode),
       expires,
-      dbInfo.databaseName,
+      dbName,
       defaultDbHost,
       5432
     ]);
@@ -157,7 +156,7 @@ const generateCode = async (req, res) => {
     res.json({
       success: true,
       aggregator_name: safeName,
-      database_name: dbInfo.databaseName,
+      database_name: dbName,
       pairing_code: pairingCode,
       central_server_url: centralServerUrl,
       expires_at: expires

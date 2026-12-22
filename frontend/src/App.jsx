@@ -102,7 +102,7 @@ const CentralOnlyRoute = ({ children }) => {
     return null;
   }
 
-  if (!isCentral() || isAggregator() || user?.aggregator_name || user?.role === 'AGGREGATOR_ADMIN') {
+  if (!isCentral() || isAggregator() || user?.aggregator_name || user?.role?.toUpperCase() === 'AGGREGATOR_ADMIN') {
     return <Navigate to="/dashboard" replace />;
   }
 

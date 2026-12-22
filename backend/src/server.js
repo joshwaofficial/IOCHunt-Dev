@@ -364,10 +364,6 @@ db.initDB().then(async () => {
   // If running in Aggregator mode, start local syslog, watchers, and central sync
   if (appMode.isAggregator()) {
     console.log('[Bootstrap] Initializing Aggregator Background Services...');
-    // Ensure aggregator database has no local incident or email reporting records
-    const db = require('./config/db');
-    db.query('TRUNCATE TABLE incidents, incident_notes, incident_events CASCADE;').catch(() => {});
-    db.query('TRUNCATE TABLE email_schedules CASCADE;').catch(() => {});
     initSyslogReceiver().catch(err => console.error('[Syslog Error]', err.message));
     initSourceWatchers().catch(err => console.error('[Watcher Error]', err.message));
     startWorker().catch(err => console.error('[BulkWorker Error]', err.message));

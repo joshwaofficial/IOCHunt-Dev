@@ -21,7 +21,7 @@ export default function AllEventsModal({ isOpen, onClose, filterType, filterHour
   const { range, machine } = useFilter();
   const { isCentral, isAggregator } = useInstance();
   const { user } = useAuth();
-  const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role !== 'AGGREGATOR_ADMIN';
+  const isCentralNode = isCentral() && !isAggregator() && !user?.aggregator_name && user?.role?.toUpperCase() !== 'AGGREGATOR_ADMIN';
 
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(false);
