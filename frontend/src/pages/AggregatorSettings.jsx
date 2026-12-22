@@ -13,13 +13,10 @@ export default function AggregatorSettings() {
   const [url, setUrl] = useState('');
   const [pairingCode, setPairingCode] = useState('');
   const [isPairing, setIsPairing] = useState(false);
-  const [sources, setSources] = useState([]);
-  const [newSource, setNewSource] = useState({ name: '', log_path: '', source_timezone: 'UTC' });
   const [showConfirmModal, setShowConfirmModal] = useState(false);
 
   useEffect(() => {
     fetchSettings();
-    fetchSources();
   }, []);
 
   const fetchSettings = async () => {
@@ -34,15 +31,6 @@ export default function AggregatorSettings() {
       }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const fetchSources = async () => {
-    try {
-      const res = await axios.get('/api/fw-sources');
-      setSources(Array.isArray(res.data) ? res.data : (res.data?.sources || []));
-    } catch (e) {
-      console.error(e);
     }
   };
 
@@ -73,38 +61,6 @@ export default function AggregatorSettings() {
       fetchSettings();
     } catch (err) {
       toast.error('Failed to disconnect');
-    }
-  };
-
-  const handleAddSource = async (e) => {
-    e.preventDefault();
-    try {
-      await axios.post('/api/fw-sources', newSource);
-      toast.success('Source added');
-      setNewSource({ name: '', log_path: '', source_timezone: 'UTC' });
-      fetchSources();
-    } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to add source');
-    }
-  };
-
-  const handleToggleSource = async (id) => {
-    try {
-      await axios.patch(`/api/fw-sources/${id}/toggle`);
-      toast.success('Source status updated');
-      fetchSources();
-    } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to toggle source');
-    }
-  };
-
-  const handleDeleteSource = async (id) => {
-    try {
-      await axios.delete(`/api/fw-sources/${id}`);
-      toast.success('Source removed');
-      fetchSources();
-    } catch (err) {
-      toast.error('Failed to remove source');
     }
   };
 
@@ -309,124 +265,6 @@ export default function AggregatorSettings() {
             Manage Unique Agent Keys →
           </Link>
         </div>
-      </div>
-
-      {/* Local Firewall Log File Sources */}
-      <div style={{
-        background: 'var(--surface)',
-        borderRadius: '8px',
-        border: '1px solid var(--border)',
-        padding: '24px',
-        marginTop: '24px'
-      }}>
-        <h3 style={{ fontSize: '16px', fontWeight: 700, color: 'var(--text)', marginBottom: '4px' }}>
-          Local Firewall Log File Sources
-        </h3>
-        <p style={{ fontSize: '12px', color: 'var(--muted)', marginBottom: '16px' }}>
-          Watch local firewall log files (FortiGate/syslog exports) and forward parsed events to Central Server.
-        </p>
-
-        <form onSubmit={handleAddSource} style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginBottom: '16px' }}>
-          <input
-            type="text"
-            required
-            placeholder="Source name (e.g. FortiGate-Branch)"
-            value={newSource.name}
-            onChange={(e) => setNewSource({ ...newSource, name: e.target.value })}
-            style={{
-              flex: '1 1 180px', padding: '9px 12px', background: 'var(--background)',
-              border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text)', fontSize: '12px'
-            }}
-          />
-          <input
-            type="text"
-            required
-            placeholder="Log path (e.g. /var/log/fortinet.log)"
-            value={newSource.log_path}
-            onChange={(e) => setNewSource({ ...newSource, log_path: e.target.value })}
-            style={{
-              flex: '2 1 260px', padding: '9px 12px', background: 'var(--background)',
-              border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text)', fontSize: '12px', fontFamily: 'monospace'
-            }}
-          />
-          <input
-            type="text"
-            placeholder="Timezone (UTC)"
-            value={newSource.source_timezone}
-            onChange={(e) => setNewSource({ ...newSource, source_timezone: e.target.value })}
-            style={{
-              flex: '0 0 120px', padding: '9px 12px', background: 'var(--background)',
-              border: '1px solid var(--border)', borderRadius: '6px', color: 'var(--text)', fontSize: '12px'
-            }}
-          />
-          <button
-            type="submit"
-            style={{
-              background: 'var(--primary, #3b82f6)', border: 'none', borderRadius: '6px',
-              padding: '9px 16px', color: '#fff', fontWeight: 600, fontSize: '12px', cursor: 'pointer'
-            }}
-          >
-            + Add Source
-          </button>
-        </form>
-
-        {sources.length === 0 ? (
-          <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '12px', border: '1px dashed var(--border)', borderRadius: '6px', textAlign: 'center' }}>
-            No local firewall log file sources configured.
-          </div>
-        ) : (
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '12px' }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--border)', color: 'var(--muted)', textAlign: 'left', fontSize: '11px', textTransform: 'uppercase' }}>
-                  <th style={{ padding: '8px 10px' }}>Name</th>
-                  <th style={{ padding: '8px 10px' }}>Log Path</th>
-                  <th style={{ padding: '8px 10px' }}>Timezone</th>
-                  <th style={{ padding: '8px 10px' }}>Ingested</th>
-                  <th style={{ padding: '8px 10px' }}>Status</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sources.map((s) => (
-                  <tr key={s.id} style={{ borderBottom: '1px solid var(--border)' }}>
-                    <td style={{ padding: '10px', fontWeight: 600, color: 'var(--text)' }}>{s.name}</td>
-                    <td style={{ padding: '10px', fontFamily: 'monospace', fontSize: '11px', color: 'var(--muted)' }}>{s.log_path}</td>
-                    <td style={{ padding: '10px', color: 'var(--muted)' }}>{s.source_timezone || 'UTC'}</td>
-                    <td style={{ padding: '10px', color: 'var(--text)', fontFamily: 'monospace' }}>{(s.lines_ingested || 0).toLocaleString()}</td>
-                    <td style={{ padding: '10px' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleSource(s.id)}
-                        style={{
-                          padding: '3px 10px', borderRadius: '4px', fontSize: '11px', fontWeight: 600, cursor: 'pointer',
-                          background: s.enabled ? 'rgba(16,185,129,0.12)' : 'rgba(100,116,139,0.12)',
-                          color: s.enabled ? '#10b981' : '#94a3b8',
-                          border: s.enabled ? '1px solid rgba(16,185,129,0.3)' : '1px solid rgba(100,116,139,0.3)'
-                        }}
-                      >
-                        {s.enabled ? 'Watching' : 'Paused'}
-                      </button>
-                    </td>
-                    <td style={{ padding: '10px', textAlign: 'right' }}>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteSource(s.id)}
-                        style={{
-                          background: 'rgba(239,68,68,0.12)', color: '#ef4444',
-                          border: '1px solid rgba(239,68,68,0.3)', borderRadius: '4px',
-                          padding: '4px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer'
-                        }}
-                      >
-                        Remove
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
       </div>
 
       {/* Full Database Data Retention & Expiration Panel for Aggregator */}
