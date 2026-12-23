@@ -65,7 +65,8 @@ async function syncQueueToCentral() {
         os: m.os || 'unknown',
         ip: m.ip || '',
         user: m.user || 'system',
-        event_count: m.event_count || 0
+        event_count: m.event_count || 0,
+        agent_version: m.agent_version || ''
       }));
 
       const agentCountRes = await client.query('SELECT COUNT(*) FROM machines');
@@ -77,17 +78,30 @@ async function syncQueueToCentral() {
       console.log(`[SyncService] Found ${events.length} events, ${fw_events.length} fw_events, ${policies.length} policies to push.`);
 
       const payload = {
-        events: events.map(e => ({
-          machine: e.machine,
-          label: e.machine,
-          tag: e.tag,
-          severity: e.severity,
-          category: e.category,
-          message: e.message,
-          ts: e.ts,
-          is_noise: e.is_noise,
-          is_alert: e.is_alert || false
-        })),
+        events: events.map(e => {
+          const item = {
+            machine: e.machine,
+            label: e.machine,
+            tag: e.tag,
+            severity: e.severity,
+            category: e.category,
+            message: e.message,
+            ts: e.ts,
+            is_noise: e.is_noise,
+            is_alert: e.is_alert || false
+          };
+          for (const key of [
+            'pid', 'ppid', 'user_name', 'process_name', 'parent_name',
+            'exe_path', 'cmdline', 'sha256', 'signer',
+            'src_ip', 'src_port', 'dst_ip', 'dst_port',
+            'protocol', 'domain', 'file_path', 'action_taken', 'os_name'
+          ]) {
+            if (e[key] !== null && e[key] !== undefined && e[key] !== '') {
+              item[key] = e[key];
+            }
+          }
+          return item;
+        }),
         fw_events: fw_events.map(e => ({
           ts: e.ts,
           devname: e.devname,

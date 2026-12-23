@@ -1,6 +1,6 @@
 const { getRedisClient } = require('../config/redisClient');
 const tenantDbManager = require('../config/tenantDbManager');
-const { classifySeverity } = require('../utils/ingestHelpers');
+const { classifySeverity, STRUCTURED_EVENT_COLUMNS, normalizeStructuredFields } = require('../utils/ingestHelpers');
 
 function toUtcSql(val) {
   if (!val) return new Date().toISOString().slice(0, 19).replace('T', ' ');
@@ -218,10 +218,11 @@ async function processBatch(streamKey, messages) {
             sev = 'medium';
           }
 
-          // 🎯 Real-Time Threat Hunting SHA256 Check (5 Nanoseconds)
-          const rawHash = (event.sha256 || event.file_hash || '').toLowerCase().trim();
+          // 🎯 Real-Time Threat Hunting SHA256, IP & Domain Check (5 Nanoseconds)
+          const sf = normalizeStructuredFields(event);
+          const rawHash = sf.sha256 || '';
           let matchedHash = null;
-          if (rawHash && rawHash.length === 64 && threatCache.hashes.has(rawHash) && !tenantWlHashes.has(rawHash)) {
+          if (rawHash && threatCache.hashes.has(rawHash) && !tenantWlHashes.has(rawHash)) {
             matchedHash = rawHash;
           } else if (event.message && threatCache.hashes.size > 0) {
             const hashMatch = event.message.match(/\b([a-f0-9]{64})\b/i);
@@ -236,11 +237,33 @@ async function processBatch(streamKey, messages) {
             event.tag = 'MALWARE-EXE-DETECTED';
             event.is_alert = true;
             event.message = `[THREAT DANGER] Process hash (${matchedHash}) matches known malware binary! ${event.message || ''}`;
+          } else {
+            const dstIp = sf.dst_ip && sf.dst_ip.includes(':') && !sf.dst_ip.includes('::') ? sf.dst_ip.split(':')[0] : sf.dst_ip;
+            const srcIp = sf.src_ip && sf.src_ip.includes(':') && !sf.src_ip.includes('::') ? sf.src_ip.split(':')[0] : sf.src_ip;
+            const isDstBad = dstIp && !tenantWlIps.has(dstIp) && !tenantWlIps.has(sf.dst_ip)
+              ? (threatCache.ips.has(dstIp) || threatCache.ips.has(sf.dst_ip))
+              : false;
+            const isSrcBad = srcIp && !tenantWlIps.has(srcIp) && !tenantWlIps.has(sf.src_ip)
+              ? (threatCache.ips.has(srcIp) || threatCache.ips.has(sf.src_ip))
+              : false;
+            const isDomainBad = sf.domain && !tenantWlDomains.has(sf.domain)
+              ? threatCache.domains.has(sf.domain)
+              : false;
+
+            if (isDstBad || isSrcBad || isDomainBad) {
+              const hit = isDstBad ? dstIp : (isSrcBad ? srcIp : sf.domain);
+              sev = 'critical';
+              event.tag = isDomainBad ? 'THREAT-DOMAIN-DETECTED' : 'THREAT-IP-DETECTED';
+              event.is_alert = true;
+              event.message = `[THREAT DANGER] Endpoint matched known malicious indicator (${hit})! ${event.message || ''}`;
+            }
           }
 
           event.severity = sev; // Store computed severity back on event object
           const isForwarded = event.is_forwarded !== undefined ? Boolean(event.is_forwarded) : !aggMode;
-          eventValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+          const basePlaceholders = Array.from({ length: 11 }, () => `$${pIdx++}`).join(', ');
+          const sfPlaceholders = STRUCTURED_EVENT_COLUMNS.map(() => `$${pIdx++}`).join(', ');
+          eventValues.push(`(${basePlaceholders}, ${sfPlaceholders})`);
           eventParams.push(
             event.aggregator_name || 'syslog',
             event.machine || 'unknown',
@@ -252,11 +275,12 @@ async function processBatch(streamKey, messages) {
             event.ts || new Date(),
             Boolean(event.is_noise),
             Boolean(event.is_alert),
-            isForwarded
+            isForwarded,
+            ...STRUCTURED_EVENT_COLUMNS.map(c => sf[c])
           );
         }
         await client.query(`
-          INSERT INTO events (aggregator_name, machine, label, tag, severity, category, message, ts, is_noise, is_alert, is_forwarded)
+          INSERT INTO events (aggregator_name, machine, label, tag, severity, category, message, ts, is_noise, is_alert, is_forwarded, ${STRUCTURED_EVENT_COLUMNS.join(', ')})
           VALUES ${eventValues.join(', ')}
         `, eventParams);
       }
@@ -359,7 +383,8 @@ async function processBatch(streamKey, messages) {
               name: m.name || id,
               label: m.label || m.name || id,
               event_count_delta: (prev ? prev.event_count_delta : 0) + (m.event_count_delta || 0),
-              ip: m.ip || prev?.ip || ''
+              ip: m.ip || prev?.ip || '',
+              agent_version: (typeof m.agent_version === 'string' && m.agent_version.trim()) ? m.agent_version.trim().slice(0, 32) : (prev?.agent_version || '')
             });
           } else {
             const id = m.id || m.name || m.ip;
@@ -377,7 +402,8 @@ async function processBatch(streamKey, messages) {
               os: m.os || prev?.os || 'unknown',
               ip: m.ip || prev?.ip || '',
               user: m.user || prev?.user || 'system',
-              event_count: Math.max(prev ? prev.event_count : 1, m.event_count || 1)
+              event_count: Math.max(prev ? prev.event_count : 1, m.event_count || 1),
+              agent_version: (typeof m.agent_version === 'string' && m.agent_version.trim()) ? m.agent_version.trim().slice(0, 32) : (prev?.agent_version || '')
             });
           }
         }
@@ -388,18 +414,19 @@ async function processBatch(streamKey, messages) {
           const params = [];
           let pIdx = 1;
           for (const m of hbRows) {
-            vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, NOW(), $${pIdx++}, $${pIdx++})`);
-            params.push(m.id, m.aggregator_name, m.name, m.label, m.event_count_delta, m.ip);
+            vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, NOW(), $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+            params.push(m.id, m.aggregator_name, m.name, m.label, m.event_count_delta, m.ip, m.agent_version || '');
           }
           await client.query(`
-            INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
+            INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip, agent_version)
             VALUES ${vals.join(', ')}
             ON CONFLICT (id) DO UPDATE SET
               aggregator_name = EXCLUDED.aggregator_name,
               label           = EXCLUDED.label,
               last_seen       = NOW(),
               event_count     = machines.event_count + EXCLUDED.event_count,
-              ip              = EXCLUDED.ip
+              ip              = EXCLUDED.ip,
+              agent_version   = CASE WHEN EXCLUDED.agent_version != '' THEN EXCLUDED.agent_version ELSE machines.agent_version END
           `, params);
         }
 
@@ -409,11 +436,11 @@ async function processBatch(streamKey, messages) {
           const params = [];
           let pIdx = 1;
           for (const m of snapRows) {
-            vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
-            params.push(m.id, m.aggregator_name, m.name, m.label, m.first_seen, m.last_seen, m.os, m.ip, m.user, m.event_count);
+            vals.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+            params.push(m.id, m.aggregator_name, m.name, m.label, m.first_seen, m.last_seen, m.os, m.ip, m.user, m.event_count, m.agent_version || '');
           }
           await client.query(`
-            INSERT INTO machines (id, aggregator_name, name, label, first_seen, last_seen, os, ip, "user", event_count)
+            INSERT INTO machines (id, aggregator_name, name, label, first_seen, last_seen, os, ip, "user", event_count, agent_version)
             VALUES ${vals.join(', ')}
             ON CONFLICT (id) DO UPDATE SET
               aggregator_name = EXCLUDED.aggregator_name,
@@ -421,7 +448,8 @@ async function processBatch(streamKey, messages) {
               ip = CASE WHEN EXCLUDED.ip != '' THEN EXCLUDED.ip ELSE machines.ip END,
               "user" = EXCLUDED."user",
               label = EXCLUDED.label,
-              event_count = GREATEST(machines.event_count, EXCLUDED.event_count)
+              event_count = GREATEST(machines.event_count, EXCLUDED.event_count),
+              agent_version = CASE WHEN EXCLUDED.agent_version != '' THEN EXCLUDED.agent_version ELSE machines.agent_version END
             WHERE machines.last_seen IS NULL OR EXCLUDED.last_seen >= machines.last_seen
           `, params);
         }

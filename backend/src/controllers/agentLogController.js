@@ -6,7 +6,7 @@
 
 
 const sseBroadcaster = require('../services/sseBroadcaster');
-const { detectNoise, classifySeverity, parseCategory, normalizeToUTC } = require('../utils/ingestHelpers');
+const { detectNoise, classifySeverity, parseCategory, normalizeToUTC, STRUCTURED_EVENT_COLUMNS, normalizeStructuredFields } = require('../utils/ingestHelpers');
 const { isAggregator } = require('../config/appMode');
 const syncService = require('../modules/aggregator/services/syncService');
 const { publishToStream } = require('../services/redisIngestion');
@@ -48,7 +48,7 @@ function dedupeBatchInMemory(rows) {
   return unique;
 }
 
-async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, rows) {
+async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, rows, agentVersion = '') {
   const tenantPool = await req.getTenantPool();
   const client = await tenantPool.connect();
 
@@ -103,7 +103,11 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
         let pIdx = 1;
 
         for (const e of slice) {
-          insertValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, (EXTRACT(EPOCH FROM NOW())::INTEGER), $${pIdx++})`);
+          const sf = normalizeStructuredFields(e);
+          const basePlaceholders = Array.from({ length: 9 }, () => `$${pIdx++}`).join(', ');
+          const fwdPlaceholder = `$${pIdx++}`;
+          const colPlaceholders = STRUCTURED_EVENT_COLUMNS.map(() => `$${pIdx++}`).join(', ');
+          insertValues.push(`(${basePlaceholders}, (EXTRACT(EPOCH FROM NOW())::INTEGER), ${fwdPlaceholder}, ${colPlaceholders})`);
           insertParams.push(
             aggregatorName,
             e.machine,
@@ -114,27 +118,29 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
             e.category,
             e.message,
             e.is_noise,
-            !isAggNode
+            !isAggNode,
+            ...STRUCTURED_EVENT_COLUMNS.map(c => sf[c])
           );
         }
 
         await client.query(`
-          INSERT INTO events (aggregator_name, machine, label, ts, tag, severity, category, message, is_noise, received, is_forwarded)
+          INSERT INTO events (aggregator_name, machine, label, ts, tag, severity, category, message, is_noise, received, is_forwarded, ${STRUCTURED_EVENT_COLUMNS.join(', ')})
           VALUES ${insertValues.join(', ')}
         `, insertParams);
       }
     }
 
     await client.query(`
-      INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
-      VALUES ($1, $2, $3, $4, NOW(), $5, $6)
+      INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip, agent_version)
+      VALUES ($1, $2, $3, $4, NOW(), $5, $6, $7)
       ON CONFLICT(id) DO UPDATE SET
         aggregator_name = EXCLUDED.aggregator_name,
         label           = EXCLUDED.label,
         last_seen       = NOW(),
         event_count     = machines.event_count + EXCLUDED.event_count,
-        ip              = EXCLUDED.ip
-    `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
+        ip              = EXCLUDED.ip,
+        agent_version   = CASE WHEN EXCLUDED.agent_version != '' THEN EXCLUDED.agent_version ELSE machines.agent_version END
+    `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp, agentVersion || '']);
 
     await client.query('COMMIT');
   } catch (err) {
@@ -149,7 +155,8 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
 
 async function ingestAgentLogs(req, res) {
   try {
-    const { machine, label, events } = req.body;
+    const { machine, label, events, agent_version } = req.body;
+    const safeAgentVersion = typeof agent_version === 'string' ? sanitizeText(agent_version).trim().slice(0, 32) : '';
     if (!isIdentifier(machine, 1, 128)) {
       return res.status(400).json({ error: 'Invalid machine identifier' });
     }
@@ -208,6 +215,7 @@ async function ingestAgentLogs(req, res) {
         const rawMsg = String(e.message).slice(0, 2000);
         const rawTag = typeof e.tag === 'string' ? e.tag.slice(0, 128) : '';
         const sev = classifySeverity(rawTag, rawMsg);
+        const sf = normalizeStructuredFields(e);
         return {
           aggregator_name: aggregatorName,
           machine,
@@ -218,7 +226,8 @@ async function ingestAgentLogs(req, res) {
           category: typeof e.category === 'string' ? e.category.slice(0, 64) : parseCategory(rawTag, rawMsg),
           message: rawMsg,
           is_noise: detectNoise(rawTag, rawMsg, sev),
-          is_forwarded: !isAggNode
+          is_forwarded: !isAggNode,
+          ...sf
         };
       });
 
@@ -249,6 +258,7 @@ async function ingestAgentLogs(req, res) {
       name: machine,
       label: safeLabel || machine,
       ip: clientIp,
+      agent_version: safeAgentVersion,
       event_count_delta: uniqueRows.length
     };
     const streamItems = uniqueRows.length > 0
@@ -260,7 +270,7 @@ async function ingestAgentLogs(req, res) {
       queuedViaRedis = true;
     } catch (redisErr) {
       console.warn(`[AgentLogController] Redis Stream unavailable, falling back to direct Postgres write: ${redisErr.message}`);
-      const persistedRows = await persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, uniqueRows);
+      const persistedRows = await persistDirectToPostgres(req, machine, safeLabel, clientIp, aggregatorName, isAggNode, uniqueRows, safeAgentVersion);
 
       // Buffer critical severity logs only on fallback path (bulkWorker handles it on Redis path)
       // Skip on Aggregator nodes because criticalAlertWorker does not run in aggregator mode

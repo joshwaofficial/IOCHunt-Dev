@@ -504,7 +504,76 @@ function normalizeToUTC(raw, sourceTZ = 'local') {
   return raw;
 }
 
+const STRUCTURED_EVENT_COLUMNS = [
+  'pid', 'ppid', 'user_name', 'process_name', 'parent_name',
+  'exe_path', 'cmdline', 'sha256', 'signer',
+  'src_ip', 'src_port', 'dst_ip', 'dst_port',
+  'protocol', 'domain', 'file_path', 'action_taken', 'os_name'
+];
+
+function _optStr(val, maxLen) {
+  if (val === undefined || val === null) return null;
+  const s = String(val).trim();
+  if (!s) return null;
+  return maxLen ? s.slice(0, maxLen) : s;
+}
+
+function _optInt(val) {
+  if (val === undefined || val === null || val === '') return null;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0 || n > 2147483647) return null;
+  return Math.trunc(n);
+}
+
+function _optSha256(val) {
+  if (!val) return null;
+  const s = String(val).trim().toLowerCase();
+  return /^[0-9a-f]{64}$/.test(s) ? s : null;
+}
+
+function _optDomain(val) {
+  if (!val) return null;
+  let s = String(val).trim().toLowerCase();
+  if (!s) return null;
+  if (s.startsWith('http://') || s.startsWith('https://')) {
+    try { s = new URL(s).hostname.toLowerCase(); } catch (_) {}
+  }
+  return s.slice(0, 255) || null;
+}
+
+/**
+ * Normalize optional structured telemetry fields on an endpoint event.
+ * Empty values become null so Postgres stores them at ~1 bit each.
+ * cmdline is capped at 500 chars to prevent storage bloat.
+ */
+function normalizeStructuredFields(e) {
+  if (!e || typeof e !== 'object') {
+    return Object.fromEntries(STRUCTURED_EVENT_COLUMNS.map(c => [c, null]));
+  }
+  return {
+    pid: _optInt(e.pid),
+    ppid: _optInt(e.ppid),
+    user_name: _optStr(e.user_name ?? e.user, 128),
+    process_name: _optStr(e.process_name, 255),
+    parent_name: _optStr(e.parent_name, 255),
+    exe_path: _optStr(e.exe_path, 512),
+    cmdline: _optStr(e.cmdline, 500),
+    sha256: _optSha256(e.sha256 ?? e.file_hash),
+    signer: _optStr(e.signer, 255),
+    src_ip: _optStr(e.src_ip, 64),
+    src_port: _optInt(e.src_port),
+    dst_ip: _optStr(e.dst_ip, 64),
+    dst_port: _optInt(e.dst_port),
+    protocol: _optStr(e.protocol, 16),
+    domain: _optDomain(e.domain),
+    file_path: _optStr(e.file_path, 512),
+    action_taken: _optStr(e.action_taken, 64),
+    os_name: _optStr(e.os_name ?? e.os, 32),
+  };
+}
+
 module.exports = {
   SENSITIVE_TOOLS, HIGH_RISK_CHILDREN, ENUM_TOOLS,
+  STRUCTURED_EVENT_COLUMNS, normalizeStructuredFields,
   detectNoise, classifySeverity, parseCategory, normalizeToUTC
 };
