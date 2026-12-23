@@ -340,12 +340,29 @@ def _flush_ship_queue():
     if not url or not key:
         return
     with _ship_queue_lock:
-        if not _ship_queue:
-            return
         batch = list(_ship_queue)
         _ship_queue.clear()
     machine = socket.gethostname()
     label   = config.get("central_server_label") or machine
+
+    # If no events are queued, send a lightweight empty heartbeat so the
+    # Central Server keeps accurate minute-by-minute online/uptime status.
+    if not batch:
+        try:
+            requests.post(
+                f"{url}/api/logs",
+                json={"machine": machine, "label": label, "events": []},
+                headers={
+                    "x-api-key": key,
+                    "x-machine-name": machine,
+                    "x-hostname": machine
+                },
+                timeout=15,
+                verify=False,
+            )
+        except Exception as ex:
+            log(f"[CENTRAL-HB-ERR] {ex}")
+        return
 
     # Ship in manageable chunks (max 1000 events per request) to prevent batch limits
     CHUNK_SIZE = 1000
@@ -383,13 +400,14 @@ def _flush_ship_queue():
 
 def start_central_shipper():
     def _loop():
-        time.sleep(random.uniform(0, 15))
+        time.sleep(random.uniform(0, 10))
         while True:
-            time.sleep(60 + random.uniform(-5, 5))
-            try:
-                _flush_ship_queue()
-            except Exception as ex:
-                log(f"[CENTRAL-LOOP-ERR] {ex}")
+            if config.get("central_server_enabled"):
+                try:
+                    _flush_ship_queue()
+                except Exception as ex:
+                    log(f"[CENTRAL-LOOP-ERR] {ex}")
+            time.sleep(45 + random.uniform(-5, 5))
     threading.Thread(target=_loop, daemon=True, name="CentralShipper").start()
 
 def start_policy_poller():
