@@ -192,10 +192,6 @@ function getTableSchemaSQL() {
     CREATE INDEX IF NOT EXISTS idx_events_severity ON events (severity);
     CREATE INDEX IF NOT EXISTS idx_events_aggregator ON events (aggregator_name);
     CREATE INDEX IF NOT EXISTS idx_events_category ON events (category);
-    CREATE INDEX IF NOT EXISTS idx_events_sha256 ON events (sha256) WHERE sha256 IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS idx_events_dst_ip ON events (dst_ip) WHERE dst_ip IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS idx_events_domain ON events (domain) WHERE domain IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS idx_events_user_name ON events (user_name) WHERE user_name IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS fw_events (
       id BIGSERIAL PRIMARY KEY,
