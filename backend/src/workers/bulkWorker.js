@@ -395,10 +395,11 @@ async function processBatch(streamKey, messages) {
             INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
             VALUES ${vals.join(', ')}
             ON CONFLICT (id) DO UPDATE SET
-              label       = EXCLUDED.label,
-              last_seen   = NOW(),
-              event_count = machines.event_count + EXCLUDED.event_count,
-              ip          = EXCLUDED.ip
+              aggregator_name = EXCLUDED.aggregator_name,
+              label           = EXCLUDED.label,
+              last_seen       = NOW(),
+              event_count     = machines.event_count + EXCLUDED.event_count,
+              ip              = EXCLUDED.ip
           `, params);
         }
 
@@ -421,6 +422,7 @@ async function processBatch(streamKey, messages) {
               "user" = EXCLUDED."user",
               label = EXCLUDED.label,
               event_count = GREATEST(machines.event_count, EXCLUDED.event_count)
+            WHERE machines.last_seen IS NULL OR EXCLUDED.last_seen >= machines.last_seen
           `, params);
         }
       }

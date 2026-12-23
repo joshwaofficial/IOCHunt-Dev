@@ -129,10 +129,11 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
       INSERT INTO machines (id, aggregator_name, name, label, last_seen, event_count, ip)
       VALUES ($1, $2, $3, $4, NOW(), $5, $6)
       ON CONFLICT(id) DO UPDATE SET
-        label       = EXCLUDED.label,
-        last_seen   = NOW(),
-        event_count = machines.event_count + EXCLUDED.event_count,
-        ip          = EXCLUDED.ip
+        aggregator_name = EXCLUDED.aggregator_name,
+        label           = EXCLUDED.label,
+        last_seen       = NOW(),
+        event_count     = machines.event_count + EXCLUDED.event_count,
+        ip              = EXCLUDED.ip
     `, [machine, aggregatorName, machine, safeLabel || machine, uniqueRows.length, clientIp]);
 
     await client.query('COMMIT');
