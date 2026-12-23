@@ -29,10 +29,85 @@ export default function Clients() {
     return isoStr.replace('T', ' ').slice(0, 19);
   }
   
+  const IST_OFFSET_MIN = 330; // +05:30
+  const getIstDateStr = (offsetDays = 0) => {
+    const d = new Date(Date.now() + IST_OFFSET_MIN * 60000 + offsetDays * 86400000);
+    return d.toISOString().slice(0, 10);
+  };
+  const getPrevDateStr = (dateStr) => {
+    const d = new Date(`${dateStr}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() - 1);
+    return d.toISOString().slice(0, 10);
+  };
+  const fmtHHMM = (mins) => {
+    const clamped = Math.max(0, Math.min(1440, mins));
+    const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+    const mm = String(clamped % 60).padStart(2, '0');
+    return `${hh}:${mm}`;
+  };
+  const buildIstUptime = (istDate, prevUtcData, curUtcData) => {
+    const onlineFlags = new Array(1440).fill(false);
+    const applySegments = (segs, shift) => {
+      for (const seg of segs || []) {
+        if (seg.status !== 'online') continue;
+        const start = Math.max(0, seg.startMinute + shift);
+        const end = Math.min(1440, seg.endMinute + shift);
+        for (let m = start; m < end; m++) onlineFlags[m] = true;
+      }
+    };
+    // Previous UTC day 18:30-24:00 maps to IST 00:00-05:30 (shift = -1110)
+    applySegments(prevUtcData?.segments, IST_OFFSET_MIN - 1440);
+    // Current UTC day 00:00-18:30 maps to IST 05:30-24:00 (shift = +330)
+    applySegments(curUtcData?.segments, IST_OFFSET_MIN);
+
+    let onlineMinutes = 0;
+    const segments = [];
+    let curStatus = null;
+    let segStart = 0;
+    for (let m = 0; m < 1440; m++) {
+      const status = onlineFlags[m] ? 'online' : 'offline';
+      if (onlineFlags[m]) onlineMinutes++;
+      if (curStatus === null) {
+        curStatus = status;
+        segStart = m;
+      } else if (status !== curStatus) {
+        segments.push({
+          status: curStatus,
+          startMinute: segStart,
+          endMinute: m,
+          startTime: fmtHHMM(segStart),
+          endTime: fmtHHMM(m),
+          durationMinutes: m - segStart
+        });
+        curStatus = status;
+        segStart = m;
+      }
+    }
+    if (curStatus !== null) {
+      segments.push({
+        status: curStatus,
+        startMinute: segStart,
+        endMinute: 1440,
+        startTime: fmtHHMM(segStart),
+        endTime: fmtHHMM(1440),
+        durationMinutes: 1440 - segStart
+      });
+    }
+    return {
+      date: istDate,
+      timezone: 'IST',
+      totalMinutes: 1440,
+      onlineMinutes,
+      offlineMinutes: 1440 - onlineMinutes,
+      uptimePercent: Number(((onlineMinutes / 1440) * 100).toFixed(2)),
+      segments
+    };
+  };
+
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10); 
   const [selectedEvent, setSelectedEvent] = useState(null);
-  const [uptimeDate, setUptimeDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [uptimeDate, setUptimeDate] = useState(() => getIstDateStr(0));
   const [uptimeData, setUptimeData] = useState(null);
   const [uptimeLoading, setUptimeLoading] = useState(false);
   const [uptimeError, setUptimeError] = useState(null);
@@ -46,9 +121,14 @@ export default function Clients() {
     let cancelled = false;
     setUptimeLoading(true);
     setUptimeError(null);
-    axios.get(`/api/machines/${encodeURIComponent(selectedEvent.id)}/uptime`, { params: { date: uptimeDate } })
-      .then(res => {
-        if (!cancelled) setUptimeData(res.data);
+    const prevDate = getPrevDateStr(uptimeDate);
+    const encodedId = encodeURIComponent(selectedEvent.id);
+    Promise.all([
+      axios.get(`/api/machines/${encodedId}/uptime`, { params: { date: prevDate } }),
+      axios.get(`/api/machines/${encodedId}/uptime`, { params: { date: uptimeDate } })
+    ])
+      .then(([prevRes, curRes]) => {
+        if (!cancelled) setUptimeData(buildIstUptime(uptimeDate, prevRes.data, curRes.data));
       })
       .catch(err => {
         if (!cancelled) setUptimeError(err.response?.data?.error || err.message);
@@ -219,16 +299,16 @@ export default function Clients() {
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#22c55e' }}>schedule</span>
                     <h4 style={{ margin: 0, fontSize: '12px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                      Daily Uptime Timeline (UTC)
+                      Daily Uptime Timeline (IST)
                     </h4>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <button
-                      onClick={() => setUptimeDate(new Date().toISOString().slice(0, 10))}
+                      onClick={() => setUptimeDate(getIstDateStr(0))}
                       style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '10px', fontWeight: 700, padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)' }}
                     >Today</button>
                     <button
-                      onClick={() => setUptimeDate(new Date(Date.now() - 86400000).toISOString().slice(0, 10))}
+                      onClick={() => setUptimeDate(getIstDateStr(-1))}
                       style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '10px', fontWeight: 700, padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)' }}
                     >Yesterday</button>
                     <input
@@ -261,7 +341,7 @@ export default function Clients() {
                         {(uptimeData.segments || []).map((seg, idx) => (
                           <div
                             key={idx}
-                            title={`${seg.status.toUpperCase()}: ${seg.startTime} - ${seg.endTime} UTC (${formatDuration(seg.durationMinutes)})`}
+                            title={`${seg.status.toUpperCase()}: ${seg.startTime} - ${seg.endTime} IST (${formatDuration(seg.durationMinutes)})`}
                             style={{
                               width: `${(seg.durationMinutes / 1440) * 100}%`,
                               background: seg.status === 'online' ? '#22c55e' : 'rgba(100,116,139,0.28)',
@@ -281,7 +361,7 @@ export default function Clients() {
 
                     {/* Exact time segments */}
                     {uptimeData.onlineMinutes === 0 ? (
-                      <div style={{ fontSize: '12px', color: 'var(--muted)' }}>No heartbeat recorded on {uptimeData.date} (UTC).</div>
+                      <div style={{ fontSize: '12px', color: 'var(--muted)' }}>No heartbeat recorded on {uptimeData.date} (IST).</div>
                     ) : (
                       <div style={{ display: 'grid', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
                         {(uptimeData.segments || []).map((seg, idx) => (
@@ -302,7 +382,7 @@ export default function Clients() {
                             <span style={{ color: seg.status === 'online' ? '#22c55e' : 'var(--muted)', fontWeight: 700, textTransform: 'uppercase' }}>
                               {seg.status}
                             </span>
-                            <span style={{ color: 'var(--text)' }}>{seg.startTime} – {seg.endTime} UTC</span>
+                            <span style={{ color: 'var(--text)' }}>{seg.startTime} – {seg.endTime} IST</span>
                             <span style={{ color: 'var(--muted)' }}>{formatDuration(seg.durationMinutes)}</span>
                           </div>
                         ))}
