@@ -166,14 +166,31 @@ function getTableSchemaSQL() {
       is_noise BOOLEAN DEFAULT FALSE,
       is_alert BOOLEAN DEFAULT FALSE,
       is_forwarded BOOLEAN DEFAULT FALSE,
+      event_source VARCHAR(32),
+      file_path TEXT,
+      sha256 CHAR(64),
+      source_url TEXT,
+      domain VARCHAR(255),
+      signer VARCHAR(128),
+      user_name VARCHAR(128),
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS event_source VARCHAR(32);
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS file_path TEXT;
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS sha256 CHAR(64);
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS source_url TEXT;
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS domain VARCHAR(255);
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS signer VARCHAR(128);
+    ALTER TABLE events ADD COLUMN IF NOT EXISTS user_name VARCHAR(128);
     CREATE INDEX IF NOT EXISTS idx_events_unforwarded ON events (id) WHERE is_forwarded = FALSE;
     CREATE INDEX IF NOT EXISTS idx_events_ts_noise ON events (ts DESC, is_noise);
     CREATE INDEX IF NOT EXISTS idx_events_machine_ts ON events (machine, ts DESC);
     CREATE INDEX IF NOT EXISTS idx_events_severity ON events (severity);
     CREATE INDEX IF NOT EXISTS idx_events_aggregator ON events (aggregator_name);
     CREATE INDEX IF NOT EXISTS idx_events_category ON events (category);
+    CREATE INDEX IF NOT EXISTS idx_events_sha256 ON events (sha256) WHERE sha256 IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_events_domain ON events (domain) WHERE domain IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_events_source ON events (event_source) WHERE event_source IS NOT NULL;
 
     CREATE TABLE IF NOT EXISTS fw_events (
       id BIGSERIAL PRIMARY KEY,

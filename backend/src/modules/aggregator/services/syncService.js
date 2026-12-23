@@ -86,7 +86,14 @@ async function syncQueueToCentral() {
           message: e.message,
           ts: e.ts,
           is_noise: e.is_noise,
-          is_alert: e.is_alert || false
+          is_alert: e.is_alert || false,
+          event_source: e.event_source || null,
+          file_path: e.file_path || null,
+          sha256: e.sha256 || null,
+          source_url: e.source_url || null,
+          domain: e.domain || null,
+          signer: e.signer || null,
+          user_name: e.user_name || null
         })),
         fw_events: fw_events.map(e => ({
           ts: e.ts,

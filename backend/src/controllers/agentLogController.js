@@ -34,6 +34,28 @@ function isGenericPolicyApplied(tag, message) {
   return msg.startsWith('Applied machine-specific policy') || msg.startsWith('Applied group policy:');
 }
 
+function _normalizeOptionalStr(val, maxLen) {
+  if (typeof val !== 'string') return null;
+  const trimmed = val.trim();
+  return trimmed ? trimmed.slice(0, maxLen) : null;
+}
+
+function _normalizeSha256(val) {
+  if (typeof val !== 'string') return null;
+  const clean = val.trim().toLowerCase();
+  return /^[a-f0-9]{64}$/.test(clean) ? clean : null;
+}
+
+function _normalizeDomain(val) {
+  if (typeof val !== 'string') return null;
+  let d = val.trim().toLowerCase();
+  if (!d) return null;
+  if (d.startsWith('http://') || d.startsWith('https://')) {
+    try { d = new URL(d).hostname.toLowerCase(); } catch (_) {}
+  }
+  return d ? d.slice(0, 255) : null;
+}
+
 function dedupeBatchInMemory(rows) {
   const seen = new Set();
   const unique = [];
@@ -103,7 +125,7 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
         let pIdx = 1;
 
         for (const e of slice) {
-          insertValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, (EXTRACT(EPOCH FROM NOW())::INTEGER), $${pIdx++})`);
+          insertValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, (EXTRACT(EPOCH FROM NOW())::INTEGER), $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
           insertParams.push(
             aggregatorName,
             e.machine,
@@ -114,12 +136,22 @@ async function persistDirectToPostgres(req, machine, safeLabel, clientIp, aggreg
             e.category,
             e.message,
             e.is_noise,
-            !isAggNode
+            !isAggNode,
+            e.event_source || null,
+            e.file_path || null,
+            e.sha256 || null,
+            e.source_url || null,
+            e.domain || null,
+            e.signer || null,
+            e.user_name || null
           );
         }
 
         await client.query(`
-          INSERT INTO events (aggregator_name, machine, label, ts, tag, severity, category, message, is_noise, received, is_forwarded)
+          INSERT INTO events (
+            aggregator_name, machine, label, ts, tag, severity, category, message, is_noise, received, is_forwarded,
+            event_source, file_path, sha256, source_url, domain, signer, user_name
+          )
           VALUES ${insertValues.join(', ')}
         `, insertParams);
       }
@@ -208,17 +240,29 @@ async function ingestAgentLogs(req, res) {
         const rawMsg = String(e.message).slice(0, 2000);
         const rawTag = typeof e.tag === 'string' ? e.tag.slice(0, 128) : '';
         const sev = classifySeverity(rawTag, rawMsg);
+        const rawSeverity = typeof e.severity === 'string' ? e.severity.trim().toLowerCase() : '';
+        const allowedSev = new Set(['info', 'low', 'medium', 'high', 'critical']);
+        const finalSev = (sev === 'info' && allowedSev.has(rawSeverity)) ? rawSeverity : sev;
+        const sourceUrl = _normalizeOptionalStr(e.source_url, 500);
+        const domain = _normalizeDomain(e.domain || sourceUrl);
         return {
           aggregator_name: aggregatorName,
           machine,
           label: safeLabel || machine,
           ts: normalizeToUTC(e.ts, displayTimezone),
           tag: rawTag,
-          severity: sev,
+          severity: finalSev,
           category: typeof e.category === 'string' ? e.category.slice(0, 64) : parseCategory(rawTag, rawMsg),
           message: rawMsg,
-          is_noise: detectNoise(rawTag, rawMsg, sev),
-          is_forwarded: !isAggNode
+          is_noise: detectNoise(rawTag, rawMsg, finalSev),
+          is_forwarded: !isAggNode,
+          event_source: _normalizeOptionalStr(e.event_source, 32),
+          file_path: _normalizeOptionalStr(e.file_path, 500),
+          sha256: _normalizeSha256(e.sha256 || e.file_hash),
+          source_url: sourceUrl,
+          domain,
+          signer: _normalizeOptionalStr(e.signer, 128),
+          user_name: _normalizeOptionalStr(e.user_name || e.user, 128)
         };
       });
 

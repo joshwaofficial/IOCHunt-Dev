@@ -238,9 +238,23 @@ async function processBatch(streamKey, messages) {
             event.message = `[THREAT DANGER] Process hash (${matchedHash}) matches known malware binary! ${event.message || ''}`;
           }
 
+          // 🎯 Real-Time Threat Hunting Domain Check on Agent Events (browser downloads / extensions / DNS)
+          let eventDomain = typeof event.domain === 'string' ? event.domain.toLowerCase().trim() : '';
+          if (!eventDomain && typeof event.source_url === 'string' && event.source_url.trim()) {
+            try { eventDomain = new URL(event.source_url.trim()).hostname.toLowerCase(); } catch (_) {}
+          }
+          if (eventDomain && threatCache.domains.has(eventDomain) && !tenantWlDomains.has(eventDomain)) {
+            sev = 'critical';
+            event.is_alert = true;
+            if (!matchedHash) {
+              event.tag = 'THREAT-DOMAIN-DETECTED';
+            }
+            event.message = `[THREAT DANGER] Domain (${eventDomain}) matches known malicious indicator! ${event.message || ''}`;
+          }
+
           event.severity = sev; // Store computed severity back on event object
           const isForwarded = event.is_forwarded !== undefined ? Boolean(event.is_forwarded) : !aggMode;
-          eventValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
+          eventValues.push(`($${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++}, $${pIdx++})`);
           eventParams.push(
             event.aggregator_name || 'syslog',
             event.machine || 'unknown',
@@ -252,11 +266,21 @@ async function processBatch(streamKey, messages) {
             event.ts || new Date(),
             Boolean(event.is_noise),
             Boolean(event.is_alert),
-            isForwarded
+            isForwarded,
+            typeof event.event_source === 'string' && event.event_source.trim() ? event.event_source.trim().slice(0, 32) : null,
+            typeof event.file_path === 'string' && event.file_path.trim() ? event.file_path.trim().slice(0, 500) : null,
+            rawHash && rawHash.length === 64 && /^[a-f0-9]{64}$/.test(rawHash) ? rawHash : null,
+            typeof event.source_url === 'string' && event.source_url.trim() ? event.source_url.trim().slice(0, 500) : null,
+            eventDomain ? eventDomain.slice(0, 255) : null,
+            typeof event.signer === 'string' && event.signer.trim() ? event.signer.trim().slice(0, 128) : null,
+            typeof event.user_name === 'string' && event.user_name.trim() ? event.user_name.trim().slice(0, 128) : null
           );
         }
         await client.query(`
-          INSERT INTO events (aggregator_name, machine, label, tag, severity, category, message, ts, is_noise, is_alert, is_forwarded)
+          INSERT INTO events (
+            aggregator_name, machine, label, tag, severity, category, message, ts, is_noise, is_alert, is_forwarded,
+            event_source, file_path, sha256, source_url, domain, signer, user_name
+          )
           VALUES ${eventValues.join(', ')}
         `, eventParams);
       }
