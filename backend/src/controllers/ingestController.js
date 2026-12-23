@@ -10,7 +10,7 @@ const zlib = require('zlib');
 const crypto = require('crypto');
 const sseBroadcaster = require('../services/sseBroadcaster');
 const { publishToStream } = require('../services/redisIngestion');
-const { normalizeToUTC, normalizeStructuredFields } = require('../utils/ingestHelpers');
+const { normalizeToUTC } = require('../utils/ingestHelpers');
 const { isString, isPositiveInteger, parseSafeInt, isIdentifier, isEnum } = require('../utils/inputValidator');
 
 const hash = (text) => crypto.createHash('sha256').update(text).digest('hex');
@@ -102,7 +102,6 @@ const batchIngest = async (req, res) => {
         }
         return {
           ...e,
-          ...normalizeStructuredFields(e),
           _type: 'event',
           severity: sev,
           aggregator_name: isAggregatorClient ? aggregatorName : (e.aggregator_name || 'direct'),

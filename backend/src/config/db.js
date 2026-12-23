@@ -166,24 +166,6 @@ function getTableSchemaSQL() {
       is_noise BOOLEAN DEFAULT FALSE,
       is_alert BOOLEAN DEFAULT FALSE,
       is_forwarded BOOLEAN DEFAULT FALSE,
-      pid INTEGER DEFAULT NULL,
-      ppid INTEGER DEFAULT NULL,
-      user_name VARCHAR(128) DEFAULT NULL,
-      process_name VARCHAR(255) DEFAULT NULL,
-      parent_name VARCHAR(255) DEFAULT NULL,
-      exe_path VARCHAR(512) DEFAULT NULL,
-      cmdline VARCHAR(512) DEFAULT NULL,
-      sha256 VARCHAR(64) DEFAULT NULL,
-      signer VARCHAR(255) DEFAULT NULL,
-      src_ip VARCHAR(64) DEFAULT NULL,
-      src_port INTEGER DEFAULT NULL,
-      dst_ip VARCHAR(64) DEFAULT NULL,
-      dst_port INTEGER DEFAULT NULL,
-      protocol VARCHAR(16) DEFAULT NULL,
-      domain VARCHAR(255) DEFAULT NULL,
-      file_path VARCHAR(512) DEFAULT NULL,
-      action_taken VARCHAR(64) DEFAULT NULL,
-      os_name VARCHAR(32) DEFAULT NULL,
       created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
     );
     CREATE INDEX IF NOT EXISTS idx_events_unforwarded ON events (id) WHERE is_forwarded = FALSE;
@@ -255,8 +237,7 @@ function getTableSchemaSQL() {
       os VARCHAR(255) DEFAULT 'unknown',
       ip VARCHAR(50) DEFAULT '',
       "user" VARCHAR(255) DEFAULT 'system',
-      event_count INTEGER DEFAULT 0,
-      agent_version VARCHAR(32) DEFAULT ''
+      event_count INTEGER DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS machine_daily_uptime (
@@ -521,7 +502,6 @@ const initDB = async (retries = 10, delay = 3000) => {
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_cleanup_count INTEGER DEFAULT 0;
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS last_sync_at TIMESTAMP;
           ALTER TABLE settings ADD COLUMN IF NOT EXISTS threat_intel_config TEXT DEFAULT '{}';
-          ALTER TABLE machines ADD COLUMN IF NOT EXISTS agent_version VARCHAR(32) DEFAULT '';
           CREATE TABLE IF NOT EXISTS threat_intel_iocs (
             id BIGSERIAL PRIMARY KEY,
             ioc_type VARCHAR(20) NOT NULL,
@@ -551,28 +531,6 @@ const initDB = async (retries = 10, delay = 3000) => {
           CREATE INDEX IF NOT EXISTS idx_fw_events_dst_ip ON fw_events (dst_ip, ts DESC);
           CREATE INDEX IF NOT EXISTS idx_fw_events_cfgobj ON fw_events (cfgobj, ts DESC);
           CREATE INDEX IF NOT EXISTS idx_fw_events_ts ON fw_events (ts DESC);
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS pid INTEGER DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS ppid INTEGER DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS user_name VARCHAR(128) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS process_name VARCHAR(255) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS parent_name VARCHAR(255) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS exe_path VARCHAR(512) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS cmdline VARCHAR(512) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS sha256 VARCHAR(64) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS signer VARCHAR(255) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS src_ip VARCHAR(64) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS src_port INTEGER DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS dst_ip VARCHAR(64) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS dst_port INTEGER DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS protocol VARCHAR(16) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS domain VARCHAR(255) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS file_path VARCHAR(512) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS action_taken VARCHAR(64) DEFAULT NULL;
-          ALTER TABLE events ADD COLUMN IF NOT EXISTS os_name VARCHAR(32) DEFAULT NULL;
-          CREATE INDEX IF NOT EXISTS idx_events_sha256 ON events (sha256) WHERE sha256 IS NOT NULL;
-          CREATE INDEX IF NOT EXISTS idx_events_dst_ip ON events (dst_ip) WHERE dst_ip IS NOT NULL;
-          CREATE INDEX IF NOT EXISTS idx_events_domain ON events (domain) WHERE domain IS NOT NULL;
-          CREATE INDEX IF NOT EXISTS idx_events_user_name ON events (user_name) WHERE user_name IS NOT NULL;
           UPDATE fw_events
           SET cfgobj = SUBSTRING(logdesc FROM '\\[THREAT DANGER\\] Matched Known Threat: ([^ ]+)')
           WHERE (cfgobj IS NULL OR cfgobj = '')
@@ -683,7 +641,6 @@ const initDB = async (retries = 10, delay = 3000) => {
                 ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_policy VARCHAR(50) DEFAULT 'soc_shift_8h';
                 ALTER TABLE settings ADD COLUMN IF NOT EXISTS session_lifetime_hours INTEGER DEFAULT 8;
                 ALTER TABLE settings ADD COLUMN IF NOT EXISTS idle_timeout_mins INTEGER DEFAULT 0;
-                ALTER TABLE machines ADD COLUMN IF NOT EXISTS agent_version VARCHAR(32) DEFAULT '';
                 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_hash VARCHAR(64) DEFAULT NULL;
                 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_prefix VARCHAR(16) DEFAULT NULL;
                 ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS pending_key_expires_at BIGINT DEFAULT NULL;
@@ -725,28 +682,6 @@ const initDB = async (retries = 10, delay = 3000) => {
                 CREATE INDEX IF NOT EXISTS idx_retrohunt_ts ON threat_retrohunt_matches (ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_retrohunt_indicator ON threat_retrohunt_matches (indicator);
                 CREATE INDEX IF NOT EXISTS idx_retrohunt_endpoint ON threat_retrohunt_matches (endpoint);
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS pid INTEGER DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS ppid INTEGER DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS user_name VARCHAR(128) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS process_name VARCHAR(255) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS parent_name VARCHAR(255) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS exe_path VARCHAR(512) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS cmdline VARCHAR(512) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS sha256 VARCHAR(64) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS signer VARCHAR(255) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS src_ip VARCHAR(64) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS src_port INTEGER DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS dst_ip VARCHAR(64) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS dst_port INTEGER DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS protocol VARCHAR(16) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS domain VARCHAR(255) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS file_path VARCHAR(512) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS action_taken VARCHAR(64) DEFAULT NULL;
-                ALTER TABLE events ADD COLUMN IF NOT EXISTS os_name VARCHAR(32) DEFAULT NULL;
-                CREATE INDEX IF NOT EXISTS idx_events_sha256 ON events (sha256) WHERE sha256 IS NOT NULL;
-                CREATE INDEX IF NOT EXISTS idx_events_dst_ip ON events (dst_ip) WHERE dst_ip IS NOT NULL;
-                CREATE INDEX IF NOT EXISTS idx_events_domain ON events (domain) WHERE domain IS NOT NULL;
-                CREATE INDEX IF NOT EXISTS idx_events_user_name ON events (user_name) WHERE user_name IS NOT NULL;
                 UPDATE events SET severity = 'medium' WHERE (tag ILIKE '%BEHAVIORAL-IOC%' OR tag ILIKE '%BEHAVIORAL%' OR message ILIKE '%BEHAVIORAL-IOC%') AND LOWER(severity) != 'medium';
                 GRANT ALL ON ALL TABLES IN SCHEMA public TO "${t.db_user}";
                 GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO "${t.db_user}";
