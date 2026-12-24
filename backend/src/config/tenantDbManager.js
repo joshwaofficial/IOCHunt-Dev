@@ -223,6 +223,16 @@ async function getTenantPool(tenantId) {
         ALTER TABLE fw_events ADD COLUMN IF NOT EXISTS dst_port INTEGER DEFAULT 0;
         ALTER TABLE incidents ADD COLUMN IF NOT EXISTS aggregator_name VARCHAR(255) DEFAULT 'direct';
         ALTER TABLE incidents ADD COLUMN IF NOT EXISTS severity VARCHAR(50) DEFAULT 'MEDIUM';
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS event_source VARCHAR(32);
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS file_path TEXT;
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS sha256 CHAR(64);
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS source_url TEXT;
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS domain VARCHAR(255);
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS signer VARCHAR(128);
+        ALTER TABLE events ADD COLUMN IF NOT EXISTS user_name VARCHAR(128);
+        CREATE INDEX IF NOT EXISTS idx_events_sha256 ON events (sha256) WHERE sha256 IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_events_domain ON events (domain) WHERE domain IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_events_source ON events (event_source) WHERE event_source IS NOT NULL;
         CREATE TABLE IF NOT EXISTS threat_intel_whitelist (
           id BIGSERIAL PRIMARY KEY,
           ioc_type VARCHAR(20) NOT NULL,

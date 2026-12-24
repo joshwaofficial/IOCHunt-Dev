@@ -70,7 +70,7 @@ export default function AggregatorSettings() {
 
   return (
     <div className="tab-panel active animate-fade-in" style={{ width: '100%', paddingBottom: '40px' }}>
-      
+
       {/* Page Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
         <div>
@@ -84,7 +84,7 @@ export default function AggregatorSettings() {
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(400px, 1fr))', gap: '24px' }}>
-        
+
         {/* Pairing & Forwarding Card */}
         <div style={{
           background: 'var(--surface)',
@@ -105,8 +105,8 @@ export default function AggregatorSettings() {
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>
                   Central Server URL & Port (IP Address)
                 </label>
-                <input 
-                  type="url" 
+                <input
+                  type="url"
                   required
                   value={url}
                   onChange={(e) => setUrl(e.target.value)}
@@ -125,8 +125,8 @@ export default function AggregatorSettings() {
                 <label style={{ display: 'block', fontSize: '12px', fontWeight: 600, color: 'var(--text)', marginBottom: '6px' }}>
                   Pairing Code
                 </label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   required
                   value={pairingCode}
                   onChange={(e) => setPairingCode(e.target.value)}
