@@ -199,25 +199,26 @@ export default function Clients() {
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10); 
   const [selectedEvent, setSelectedEvent] = useState(null);
-  const [uptimeDate, setUptimeDate] = useState(() => getIstDateStr(0));
-  const [uptimeData, setUptimeData] = useState(null);
-  const [uptimeLoading, setUptimeLoading] = useState(false);
-  const [uptimeError, setUptimeError] = useState(null);
-  const [selectedHour, setSelectedHour] = useState(null);
+  const [heatmapRange, setHeatmapRange] = useState(7); // default 7D
   const [heatmapDays, setHeatmapDays] = useState([]);
-  const [hoveredDay, setHoveredDay] = useState(null);
+  const [heatmapLoading, setHeatmapLoading] = useState(false);
+  const [heatmapError, setHeatmapError] = useState(null);
+  const [selectedCell, setSelectedCell] = useState(null); // { date, hour }
 
-  // Fetch 14-day GitHub-style uptime heatmap when client modal opens
+  // Fetch Days x 24 Hours uptime matrix when client modal opens or range changes
   useEffect(() => {
     if (!selectedEvent?.id) {
       setHeatmapDays([]);
-      setHoveredDay(null);
+      setHeatmapError(null);
+      setSelectedCell(null);
       return;
     }
     let cancelled = false;
+    setHeatmapLoading(true);
+    setHeatmapError(null);
     const encodedId = encodeURIComponent(selectedEvent.id);
     const istDates = [];
-    for (let offset = -13; offset <= 0; offset++) {
+    for (let offset = -(heatmapRange - 1); offset <= 0; offset++) {
       istDates.push(getIstDateStr(offset));
     }
     const utcDates = [getPrevDateStr(istDates[0]), ...istDates];
@@ -227,54 +228,39 @@ export default function Clients() {
           .then(res => [d, res.data])
           .catch(() => [d, null])
       )
-    ).then(entries => {
-      if (cancelled) return;
-      const byUtc = Object.fromEntries(entries);
-      const computed = istDates.map(d => {
-        const prev = byUtc[getPrevDateStr(d)] || null;
-        const cur = byUtc[d] || null;
-        const summary = buildIstUptime(d, prev, cur);
-        return {
-          date: d,
-          shortLabel: formatShortDate(d),
-          uptimePercent: summary.uptimePercent,
-          onlineMinutes: summary.onlineMinutes,
-          offlineMinutes: summary.offlineMinutes,
-          elapsedMinutes: summary.elapsedMinutes,
-          isToday: summary.isToday
-        };
-      });
-      setHeatmapDays(computed);
-    });
-    return () => { cancelled = true; };
-  }, [selectedEvent?.id]);
-
-  useEffect(() => {
-    if (!selectedEvent?.id) {
-      setUptimeData(null);
-      setUptimeError(null);
-      return;
-    }
-    let cancelled = false;
-    setUptimeLoading(true);
-    setUptimeError(null);
-    const prevDate = getPrevDateStr(uptimeDate);
-    const encodedId = encodeURIComponent(selectedEvent.id);
-    Promise.all([
-      axios.get(`/api/machines/${encodedId}/uptime`, { params: { date: prevDate } }),
-      axios.get(`/api/machines/${encodedId}/uptime`, { params: { date: uptimeDate } })
-    ])
-      .then(([prevRes, curRes]) => {
-        if (!cancelled) setUptimeData(buildIstUptime(uptimeDate, prevRes.data, curRes.data));
+    )
+      .then(entries => {
+        if (cancelled) return;
+        const byUtc = Object.fromEntries(entries);
+        // Newest day first (top row)
+        const computed = istDates.slice().reverse().map(d => {
+          const prev = byUtc[getPrevDateStr(d)] || null;
+          const cur = byUtc[d] || null;
+          const summary = buildIstUptime(d, prev, cur);
+          return {
+            ...summary,
+            shortLabel: formatShortDate(d)
+          };
+        });
+        setHeatmapDays(computed);
+        // Default selected cell: current hour on today (or first active hour)
+        const todayRow = computed[0];
+        if (todayRow) {
+          const curH = todayRow.hours.find(h => h.isCurrentHour)
+            || todayRow.hours.find(h => h.status === 'partial')
+            || todayRow.hours.find(h => h.status === 'online')
+            || todayRow.hours[0];
+          setSelectedCell(curH ? { date: todayRow.date, hour: curH.hour } : null);
+        }
       })
       .catch(err => {
-        if (!cancelled) setUptimeError(err.response?.data?.error || err.message);
+        if (!cancelled) setHeatmapError(err.response?.data?.error || err.message);
       })
       .finally(() => {
-        if (!cancelled) setUptimeLoading(false);
+        if (!cancelled) setHeatmapLoading(false);
       });
     return () => { cancelled = true; };
-  }, [selectedEvent, uptimeDate]);
+  }, [selectedEvent?.id, heatmapRange]);
 
   function formatDuration(mins) {
     const m = Math.max(0, Math.round(mins || 0));
@@ -403,348 +389,280 @@ export default function Clients() {
 
   return (
     <div style={{ width: '100%', paddingBottom: '40px', position: 'relative' }}>
-      {/* Event Details Modal */}
-      {selectedEvent && (
-        <div onClick={() => setSelectedEvent(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: '12px', width: '90%', maxWidth: '800px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 40px rgba(0,0,0,0.2)', overflow: 'hidden' }}>
-            <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(37,99,235,0.03)', flexShrink: 0 }}>
-              <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 800, letterSpacing: '1px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Client Details</h3>
-              <button onClick={() => setSelectedEvent(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '4px' }}>
-                <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
-              </button>
-            </div>
-            <div style={{ padding: '24px', overflowY: 'auto', flex: 1 }}>
-              <div style={{ display: 'grid', gap: '20px' }}>
-                {Object.entries(selectedEvent).map(([key, val]) => {
-                  if(typeof val === 'object' && val !== null) return null;
-                  return (
-                    <div key={key} style={{ display: 'flex', gap: '24px', borderBottom: '1px solid var(--border)', paddingBottom: '16px' }}>
-                      <div style={{ flex: '0 0 160px', fontSize: '11px', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)' }}>
-                        {key}
-                      </div>
-                      <div style={{ flex: 1, fontSize: '13px', color: 'var(--text)', fontFamily: 'var(--sans)', wordBreak: 'break-word', fontWeight: 500 }}>
-                        {val !== null && val !== undefined ? esc(val) : '-'}
-                      </div>
-                    </div>
-                  );
-                })}
+      {/* Unified Client Details Modal */}
+      {selectedEvent && (() => {
+        const isClientOnline = String(selectedEvent.status || '').toLowerCase() === 'online';
+        const displayName = selectedEvent.label || selectedEvent.id || 'Endpoint';
+        const lastSeenRaw = selectedEvent.last_seen_str || selectedEvent.last_seen || '';
+        const lastSeenShort = lastSeenRaw ? String(lastSeenRaw).replace('T', ' ').slice(0, 19) + ' UTC' : '—';
+        const osVal = selectedEvent.os && String(selectedEvent.os).toLowerCase() !== 'unknown' ? selectedEvent.os : null;
+        const metaParts = [selectedEvent.ip || null, osVal, selectedEvent.aggregator || 'direct', `Last seen ${lastSeenShort}`].filter(Boolean);
+        const totalEvents = Number(selectedEvent.total_recent ?? 0).toLocaleString();
+        const criticalCount = Number(selectedEvent.critical ?? 0).toLocaleString();
+        const highCount = Number(selectedEvent.high ?? 0).toLocaleString();
+        const riskScore = selectedEvent.risk ?? 0;
+        const riskLabel = selectedEvent.riskLabel || '';
+
+        const totalElapsed = heatmapDays.reduce((acc, d) => acc + (d.elapsedMinutes || 0), 0);
+        const totalOnline = heatmapDays.reduce((acc, d) => acc + (d.onlineMinutes || 0), 0);
+        const avgUptime = totalElapsed > 0 ? ((totalOnline / totalElapsed) * 100).toFixed(1) : '0.0';
+        const todaySummary = heatmapDays.find(d => d.isToday) || null;
+
+        // Single-color Blue intensity scale for hourly cells (0..60 min online)
+        const blueCellColor = (hourObj) => {
+          if (!hourObj || hourObj.status === 'future') return 'var(--surface2)';
+          const mins = hourObj.onlineMinutes || 0;
+          if (mins <= 0) return 'rgba(148,163,184,0.16)';
+          if (mins < 15) return '#e0f2fe';
+          if (mins < 30) return '#7dd3fc';
+          if (mins < 45) return '#38bdf8';
+          if (mins < 60) return '#0ea5e9';
+          return '#0284c7';
+        };
+
+        const activeDayObj = selectedCell
+          ? heatmapDays.find(d => d.date === selectedCell.date)
+          : heatmapDays[0];
+        const activeHourObj = activeDayObj && selectedCell
+          ? activeDayObj.hours.find(h => h.hour === selectedCell.hour)
+          : null;
+
+        return (
+          <div onClick={() => setSelectedEvent(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)', padding: '16px' }}>
+            <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '14px', width: '100%', maxWidth: '860px', maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 48px rgba(0,0,0,0.22)', overflow: 'hidden' }}>
+              {/* 1. Unified Hero Header */}
+              <div style={{ padding: '18px 22px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '16px', flexShrink: 0 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 800, color: 'var(--text)', letterSpacing: '-0.2px' }}>
+                      {esc(displayName)}
+                    </h3>
+                    <span style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '2px 10px',
+                      borderRadius: '999px',
+                      fontSize: '10px',
+                      fontWeight: 700,
+                      fontFamily: 'var(--mono)',
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.4px',
+                      background: isClientOnline ? 'rgba(34,197,94,0.12)' : 'rgba(239,68,68,0.12)',
+                      color: isClientOnline ? '#16a34a' : '#ef4444',
+                      border: `1px solid ${isClientOnline ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`
+                    }}>
+                      <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: isClientOnline ? '#22c55e' : '#ef4444' }} />
+                      {isClientOnline ? 'Online' : 'Offline'}
+                    </span>
+                  </div>
+                  <div style={{ marginTop: '5px', fontSize: '11px', color: 'var(--muted)', fontFamily: 'var(--mono)', display: 'flex', flexWrap: 'wrap', gap: '6px', alignItems: 'center' }}>
+                    {metaParts.map((part, idx) => (
+                      <React.Fragment key={idx}>
+                        {idx > 0 && <span style={{ opacity: 0.45 }}>•</span>}
+                        <span>{esc(part)}</span>
+                      </React.Fragment>
+                    ))}
+                  </div>
+                </div>
+                <button onClick={() => setSelectedEvent(null)} style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '30px', height: '30px', flexShrink: 0 }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>close</span>
+                </button>
               </div>
 
-              {/* Daily Online / Offline Uptime Timeline */}
-              <div style={{ marginTop: '24px', paddingTop: '20px', borderTop: '1px solid var(--border)' }}>
-                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '12px', marginBottom: '14px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#22c55e' }}>schedule</span>
-                    <h4 style={{ margin: 0, fontSize: '12px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                      Daily Uptime Timeline (IST)
-                    </h4>
+              <div style={{ padding: '20px 22px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                {/* 2. 4 Compact Metric Cards */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px' }}>
+                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Events</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: 'var(--text)', marginTop: '4px', lineHeight: 1.1 }}>{totalEvents}</div>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                    <button
-                      onClick={() => { setUptimeDate(getIstDateStr(0)); setSelectedHour(null); }}
-                      style={{
-                        background: uptimeDate === getIstDateStr(0) ? 'rgba(34,197,94,0.14)' : 'var(--surface2)',
-                        border: uptimeDate === getIstDateStr(0) ? '1px solid rgba(34,197,94,0.4)' : '1px solid var(--border)',
-                        color: uptimeDate === getIstDateStr(0) ? '#22c55e' : 'var(--text)',
-                        fontSize: '10px', fontWeight: 700, padding: '5px 9px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)'
-                      }}
-                    >Today</button>
-                    <button
-                      onClick={() => { setUptimeDate(getIstDateStr(-1)); setSelectedHour(null); }}
-                      style={{
-                        background: uptimeDate === getIstDateStr(-1) ? 'rgba(34,197,94,0.14)' : 'var(--surface2)',
-                        border: uptimeDate === getIstDateStr(-1) ? '1px solid rgba(34,197,94,0.4)' : '1px solid var(--border)',
-                        color: uptimeDate === getIstDateStr(-1) ? '#22c55e' : 'var(--text)',
-                        fontSize: '10px', fontWeight: 700, padding: '5px 9px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)'
-                      }}
-                    >Yesterday</button>
-                    <input
-                      type="date"
-                      value={uptimeDate}
-                      onChange={(e) => { setUptimeDate(e.target.value); setSelectedHour(null); }}
-                      style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '11px', padding: '4px 8px', borderRadius: '6px', fontFamily: 'var(--mono)' }}
-                    />
+                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Critical</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: Number(selectedEvent.critical) > 0 ? '#ef4444' : 'var(--muted)', marginTop: '4px', lineHeight: 1.1 }}>{criticalCount}</div>
+                  </div>
+                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>High</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: Number(selectedEvent.high) > 0 ? '#f59e0b' : 'var(--muted)', marginTop: '4px', lineHeight: 1.1 }}>{highCount}</div>
+                  </div>
+                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
+                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Risk Score</div>
+                    <div style={{ fontSize: '20px', fontWeight: 800, color: Number(riskScore) >= 70 ? '#ef4444' : Number(riskScore) >= 40 ? '#f59e0b' : '#0284c7', marginTop: '4px', lineHeight: 1.1, display: 'flex', alignItems: 'baseline', gap: '6px' }}>
+                      <span>{riskScore}</span>
+                      {riskLabel && <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--muted)', fontFamily: 'var(--mono)' }}>{esc(riskLabel)}</span>}
+                    </div>
                   </div>
                 </div>
 
-                {uptimeLoading ? (
-                  <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '12px 0' }}>Loading uptime timeline...</div>
-                ) : uptimeError ? (
-                  <div style={{ fontSize: '12px', color: '#ef4444', padding: '12px 0' }}>Failed to load uptime: {uptimeError}</div>
-                ) : uptimeData ? (() => {
-                  const activeHourObj = selectedHour !== null
-                    ? (uptimeData.hours || []).find(h => h.hour === selectedHour)
-                    : (uptimeData.hours || []).find(h => h.isCurrentHour) || (uptimeData.hours || []).find(h => h.status === 'partial') || (uptimeData.hours || []).find(h => h.status === 'online') || null;
-                  const isClientOnline = String(selectedEvent?.status || '').toLowerCase() === 'online';
-                  const lastSeenRaw = selectedEvent?.last_seen_str || selectedEvent?.last_seen || '';
-                  const lastSeenLabel = lastSeenRaw ? `Last seen ${String(lastSeenRaw).replace('T', ' ').slice(11, 19)} UTC` : 'No recent heartbeat';
-                  const dipText = `${uptimeData.briefDips || 0} brief dip${uptimeData.briefDips === 1 ? '' : 's'} · ${uptimeData.majorOutages || 0} major outage${uptimeData.majorOutages === 1 ? '' : 's'}`;
-                  const heatmapColor = (day) => {
-                    if (!day || day.onlineMinutes === 0) return { bg: 'var(--surface2)', border: 'var(--border)' };
-                    if (day.uptimePercent >= 99) return { bg: '#16a34a', border: '#15803d' };
-                    if (day.uptimePercent >= 95) return { bg: '#22c55e', border: '#16a34a' };
-                    if (day.uptimePercent >= 80) return { bg: '#86efac', border: '#4ade80' };
-                    if (day.uptimePercent >= 50) return { bg: '#f59e0b', border: '#d97706' };
-                    return { bg: '#ef4444', border: '#dc2626' };
-                  };
-                  const activeTooltipDay = hoveredDay
-                    ? heatmapDays.find(d => d.date === hoveredDay)
-                    : null;
+                {/* 3. 2D Days x Hours Uptime Matrix Heatmap (Blue, default 7D) */}
+                <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', padding: '16px' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginBottom: '14px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                      <span className="material-symbols-outlined" style={{ fontSize: '17px', color: '#0284c7' }}>grid_view</span>
+                      <span style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.7px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
+                        Uptime Heatmap (IST)
+                      </span>
+                      {!heatmapLoading && (
+                        <span style={{ fontSize: '10px', color: '#0284c7', background: 'rgba(2,132,199,0.1)', border: '1px solid rgba(2,132,199,0.22)', padding: '2px 8px', borderRadius: '999px', fontWeight: 700, fontFamily: 'var(--mono)' }}>
+                          {todaySummary ? `Today ${todaySummary.uptimePercent}% · ` : ''}{heatmapRange}D Avg {avgUptime}%
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'inline-flex', background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '7px', padding: '2px', gap: '2px' }}>
+                      {[7, 14].map(days => (
+                        <button
+                          key={days}
+                          type="button"
+                          onClick={() => setHeatmapRange(days)}
+                          style={{
+                            background: heatmapRange === days ? '#0284c7' : 'transparent',
+                            color: heatmapRange === days ? '#ffffff' : 'var(--muted)',
+                            border: 'none',
+                            borderRadius: '5px',
+                            padding: '4px 10px',
+                            fontSize: '10px',
+                            fontWeight: 800,
+                            fontFamily: 'var(--mono)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {days}D
+                        </button>
+                      ))}
+                    </div>
+                  </div>
 
-                  return (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                      {/* 1. Top KPI Summary Strip (3 flat cards) */}
-                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '10px' }}>
-                        <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                          <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                            {uptimeData.isToday ? 'Uptime Today' : 'Daily Uptime'}
-                          </div>
-                          <div style={{ fontSize: '22px', fontWeight: 800, color: uptimeData.onlineMinutes === 0 ? 'var(--muted)' : '#16a34a', margin: '4px 0 2px', lineHeight: 1.1 }}>
-                            {uptimeData.uptimePercent}%
-                          </div>
-                          <div style={{ fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
-                            {formatDuration(uptimeData.onlineMinutes)} of {formatDuration(uptimeData.elapsedMinutes)} elapsed
-                          </div>
+                  {heatmapLoading ? (
+                    <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '24px 0', textAlign: 'center', fontFamily: 'var(--mono)' }}>
+                      Loading {heatmapRange}-day uptime matrix...
+                    </div>
+                  ) : heatmapError ? (
+                    <div style={{ fontSize: '12px', color: '#ef4444', padding: '16px 0' }}>
+                      Failed to load uptime: {heatmapError}
+                    </div>
+                  ) : (
+                    <div style={{ overflowX: 'auto' }}>
+                      <div style={{ minWidth: '640px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        {/* Hour column headers 00..23 */}
+                        <div style={{ display: 'grid', gridTemplateColumns: '64px repeat(24, minmax(0, 1fr))', gap: '3px', alignItems: 'center', marginBottom: '2px' }}>
+                          <span />
+                          {Array.from({ length: 24 }, (_, h) => (
+                            <span key={h} style={{ fontSize: '9px', color: 'var(--muted)', fontFamily: 'var(--mono)', textAlign: 'center', fontWeight: 600 }}>
+                              {String(h).padStart(2, '0')}
+                            </span>
+                          ))}
                         </div>
 
-                        <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                          <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                            Real Downtime
-                          </div>
-                          <div style={{ fontSize: '22px', fontWeight: 800, color: uptimeData.offlineMinutes > 0 ? '#ef4444' : 'var(--muted)', margin: '4px 0 2px', lineHeight: 1.1 }}>
-                            {formatDuration(uptimeData.offlineMinutes)}
-                          </div>
-                          <div style={{ fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
-                            {dipText}
-                          </div>
-                        </div>
-
-                        <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                          <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                            Current Status
-                          </div>
-                          <div style={{ margin: '6px 0 4px' }}>
+                        {/* Day rows */}
+                        {heatmapDays.map(day => (
+                          <div key={day.date} style={{ display: 'grid', gridTemplateColumns: '64px repeat(24, minmax(0, 1fr))', gap: '3px', alignItems: 'center' }}>
                             <span style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              padding: '3px 10px',
-                              borderRadius: '999px',
-                              fontSize: '11px',
-                              fontWeight: 700,
+                              fontSize: '10px',
                               fontFamily: 'var(--mono)',
-                              background: isClientOnline ? 'rgba(34,197,94,0.14)' : 'rgba(239,68,68,0.14)',
-                              color: isClientOnline ? '#16a34a' : '#ef4444',
-                              border: `1px solid ${isClientOnline ? 'rgba(34,197,94,0.3)' : 'rgba(239,68,68,0.3)'}`
+                              fontWeight: day.isToday ? 800 : 600,
+                              color: day.isToday ? 'var(--text)' : 'var(--muted)',
+                              whiteSpace: 'nowrap',
+                              paddingRight: '6px'
                             }}>
-                              <span style={{ width: '6px', height: '6px', borderRadius: '50%', background: isClientOnline ? '#22c55e' : '#ef4444' }} />
-                              {isClientOnline ? 'Online' : 'Offline'}
+                              {day.shortLabel}
                             </span>
-                          </div>
-                          <div style={{ fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
-                            {lastSeenLabel}
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* 2. 14-Day Uptime Heatmap (GitHub Style) */}
-                      <div>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.6px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                            14-Day Uptime Heatmap (GitHub Style)
-                          </span>
-                          {activeTooltipDay ? (
-                            <span style={{ background: 'var(--text)', color: 'var(--surface)', fontSize: '10px', fontWeight: 700, padding: '2px 8px', borderRadius: '5px', fontFamily: 'var(--mono)' }}>
-                              {activeTooltipDay.shortLabel} · {activeTooltipDay.uptimePercent}% Online · {formatDuration(activeTooltipDay.onlineMinutes)}
-                            </span>
-                          ) : (
-                            <span style={{ fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>Click any day to inspect</span>
-                          )}
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(14, minmax(0, 1fr))', gap: '6px' }}>
-                          {(heatmapDays.length > 0 ? heatmapDays : Array.from({ length: 14 }, (_, idx) => {
-                            const d = getIstDateStr(idx - 13);
-                            return { date: d, shortLabel: formatShortDate(d), onlineMinutes: 0, uptimePercent: 0 };
-                          })).map((day) => {
-                            const c = heatmapColor(day);
-                            const isActiveDay = day.date === uptimeDate;
-                            return (
-                              <button
-                                key={day.date}
-                                type="button"
-                                onClick={() => { setUptimeDate(day.date); setSelectedHour(null); }}
-                                onMouseEnter={() => setHoveredDay(day.date)}
-                                onMouseLeave={() => setHoveredDay(null)}
-                                title={`${day.shortLabel} · ${day.uptimePercent}% Online · ${formatDuration(day.onlineMinutes)}`}
-                                style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  gap: '5px',
-                                  background: 'transparent',
-                                  border: 'none',
-                                  padding: 0,
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                <span style={{
-                                  width: '100%',
-                                  aspectRatio: '1 / 1',
-                                  maxHeight: '38px',
-                                  borderRadius: '7px',
-                                  background: c.bg,
-                                  border: isActiveDay ? '2px solid var(--text)' : `1px solid ${c.border}`,
-                                  boxShadow: isActiveDay ? '0 0 0 2px rgba(15,23,42,0.08)' : 'none',
-                                  transition: 'transform 0.12s ease',
-                                  transform: hoveredDay === day.date ? 'translateY(-1px)' : 'none'
-                                }} />
-                                <span style={{
-                                  fontSize: '9px',
-                                  color: isActiveDay ? 'var(--text)' : 'var(--muted)',
-                                  fontWeight: isActiveDay ? 800 : 500,
-                                  fontFamily: 'var(--mono)',
-                                  whiteSpace: 'nowrap'
-                                }}>
-                                  {day.shortLabel.replace(' ', '\u00A0').slice(4)}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 3. 24-Hour Minute-Level Bitmap Timeline (00..23) */}
-                      <div>
-                        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
-                          <span style={{ fontSize: '10px', fontWeight: 700, letterSpacing: '0.6px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
-                            24-Hour Minute-Level Bitmap Timeline
-                          </span>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)', alignItems: 'center' }}>
-                            {[
-                              { color: '#22c55e', label: 'Online 100%' },
-                              { color: '#f59e0b', label: 'Partial' },
-                              { color: '#ef4444', label: 'Offline' },
-                              { color: 'var(--surface2)', border: '1px solid var(--border)', label: 'Upcoming' }
-                            ].map((leg) => (
-                              <span key={leg.label} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                                <span style={{ width: '8px', height: '8px', borderRadius: '2px', background: leg.color, border: leg.border || 'none', display: 'inline-block' }} />
-                                {leg.label}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(24, minmax(0, 1fr))', gap: '3px' }}>
-                          {(uptimeData.hours || []).map((h) => {
-                            const isSelected = activeHourObj && activeHourObj.hour === h.hour;
-                            return (
-                              <button
-                                key={h.hour}
-                                type="button"
-                                onClick={() => setSelectedHour(h.hour)}
-                                onMouseEnter={() => setSelectedHour(h.hour)}
-                                title={`${h.rangeLabel} · Online ${h.onlineMinutes}m · Offline ${h.offlineMinutes}m`}
-                                style={{
-                                  display: 'flex',
-                                  flexDirection: 'column',
-                                  alignItems: 'center',
-                                  gap: '4px',
-                                  background: 'transparent',
-                                  border: 'none',
-                                  padding: 0,
-                                  cursor: 'pointer'
-                                }}
-                              >
-                                <span style={{
-                                  display: 'flex',
-                                  width: '100%',
-                                  height: '38px',
-                                  borderRadius: '5px',
-                                  overflow: 'hidden',
-                                  border: isSelected ? '2px solid var(--text)' : '1px solid var(--border)',
-                                  background: 'var(--surface2)',
-                                  boxShadow: isSelected ? '0 0 0 2px rgba(15,23,42,0.08)' : 'none'
-                                }}>
-                                  {(h.subSegments || []).map((seg, sIdx) => (
-                                    <span
-                                      key={sIdx}
-                                      style={{
-                                        width: `${(seg.durationMinutes / 60) * 100}%`,
-                                        height: '100%',
-                                        background: seg.status === 'online'
-                                          ? '#22c55e'
-                                          : seg.status === 'offline'
-                                            ? '#ef4444'
-                                            : 'transparent'
-                                      }}
-                                    />
-                                  ))}
-                                </span>
-                                <span style={{
-                                  fontSize: '9px',
-                                  color: isSelected ? 'var(--text)' : 'var(--muted)',
-                                  fontWeight: isSelected ? 800 : 500,
-                                  fontFamily: 'var(--mono)'
-                                }}>
-                                  {h.label}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* 4. Selected Hour Inspector Inset Card */}
-                      {activeHourObj && (
-                        <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '12px', fontFamily: 'var(--mono)' }}>
-                            <span style={{ color: 'var(--text)', fontWeight: 800 }}>{activeHourObj.rangeLabel}</span>
-                            <span style={{ color: 'var(--muted)', fontSize: '11px' }}>
-                              {activeHourObj.status === 'future'
-                                ? 'Not reached yet'
-                                : `Online ${activeHourObj.onlineMinutes}m · Offline ${activeHourObj.offlineMinutes}m`}
-                            </span>
-                          </div>
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                            {activeHourObj.subSegments.map((seg, sIdx) => {
-                              const pillColor = seg.status === 'online'
-                                ? { bg: 'rgba(34,197,94,0.12)', color: '#16a34a', border: 'rgba(34,197,94,0.3)', dot: '#22c55e' }
-                                : seg.status === 'offline'
-                                  ? { bg: 'rgba(239,68,68,0.12)', color: '#ef4444', border: 'rgba(239,68,68,0.3)', dot: '#ef4444' }
-                                  : { bg: 'rgba(100,116,139,0.1)', color: 'var(--muted)', border: 'var(--border)', dot: '#94a3b8' };
+                            {day.hours.map(h => {
+                              const isSelected = selectedCell && selectedCell.date === day.date && selectedCell.hour === h.hour;
                               return (
-                                <span
-                                  key={sIdx}
+                                <button
+                                  key={h.hour}
+                                  type="button"
+                                  onClick={() => setSelectedCell({ date: day.date, hour: h.hour })}
+                                  onMouseEnter={() => setSelectedCell({ date: day.date, hour: h.hour })}
+                                  title={`${day.shortLabel} · ${h.rangeLabel} · ${h.status === 'future' ? 'Upcoming' : `Online ${h.onlineMinutes}m, Offline ${h.offlineMinutes}m`}`}
                                   style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    gap: '5px',
-                                    background: pillColor.bg,
-                                    color: pillColor.color,
-                                    border: `1px solid ${pillColor.border}`,
-                                    borderRadius: '999px',
-                                    padding: '3px 10px',
-                                    fontSize: '10px',
-                                    fontWeight: 700,
-                                    fontFamily: 'var(--mono)'
+                                    width: '100%',
+                                    height: heatmapRange === 14 ? '18px' : '24px',
+                                    borderRadius: '4px',
+                                    background: blueCellColor(h),
+                                    border: isSelected ? '2px solid var(--text)' : (h.status === 'future' ? '1px dashed var(--border)' : '1px solid transparent'),
+                                    padding: 0,
+                                    cursor: 'pointer',
+                                    transition: 'transform 0.1s ease',
+                                    transform: isSelected ? 'scale(1.06)' : 'none',
+                                    boxSizing: 'border-box'
                                   }}
-                                >
-                                  <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: pillColor.dot }} />
-                                  {seg.status.toUpperCase()} {seg.startTime}–{seg.endTime} ({formatDuration(seg.durationMinutes)})
-                                </span>
+                                />
                               );
                             })}
                           </div>
+                        ))}
+                      </div>
+
+                      {/* Compact Legend */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px', marginTop: '12px', fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
+                        <span>Hover or click any cell for exact minutes</span>
+                        <div style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                          <span>Offline</span>
+                          {['rgba(148,163,184,0.16)', '#e0f2fe', '#7dd3fc', '#38bdf8', '#0ea5e9', '#0284c7'].map((bg, idx) => (
+                            <span key={idx} style={{ width: '11px', height: '11px', borderRadius: '2px', background: bg, display: 'inline-block', border: '1px solid rgba(15,23,42,0.06)' }} />
+                          ))}
+                          <span>60m Online</span>
+                          <span style={{ marginLeft: '8px', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                            <span style={{ width: '11px', height: '11px', borderRadius: '2px', background: 'var(--surface2)', border: '1px dashed var(--border)', display: 'inline-block' }} />
+                            Upcoming
+                          </span>
                         </div>
-                      )}
+                      </div>
                     </div>
-                  );
-                })() : null}
+                  )}
+                </div>
+
+                {/* 4. Selected Cell Minute-Level Inspector */}
+                {activeDayObj && activeHourObj && (
+                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--mono)' }}>
+                      <span style={{ color: 'var(--text)', fontWeight: 800 }}>
+                        {activeDayObj.shortLabel} · {activeHourObj.rangeLabel}
+                      </span>
+                      <span style={{ color: 'var(--muted)' }}>
+                        {activeHourObj.status === 'future'
+                          ? 'Upcoming — not reached yet'
+                          : `Online ${activeHourObj.onlineMinutes}m · Offline ${activeHourObj.offlineMinutes}m`}
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                      {activeHourObj.subSegments.map((seg, sIdx) => {
+                        const pillColor = seg.status === 'online'
+                          ? { bg: 'rgba(2,132,199,0.12)', color: '#0284c7', border: 'rgba(2,132,199,0.28)', dot: '#0284c7' }
+                          : seg.status === 'offline'
+                            ? { bg: 'rgba(239,68,68,0.1)', color: '#ef4444', border: 'rgba(239,68,68,0.26)', dot: '#ef4444' }
+                            : { bg: 'rgba(100,116,139,0.08)', color: 'var(--muted)', border: 'var(--border)', dot: '#94a3b8' };
+                        return (
+                          <span
+                            key={sIdx}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '5px',
+                              background: pillColor.bg,
+                              color: pillColor.color,
+                              border: `1px solid ${pillColor.border}`,
+                              borderRadius: '999px',
+                              padding: '3px 10px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              fontFamily: 'var(--mono)'
+                            }}
+                          >
+                            <span style={{ width: '5px', height: '5px', borderRadius: '50%', background: pillColor.dot }} />
+                            {seg.status.toUpperCase()} {seg.startTime}–{seg.endTime} ({formatDuration(seg.durationMinutes)})
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
         <div>
