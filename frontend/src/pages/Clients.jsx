@@ -478,12 +478,17 @@ export default function Clients() {
                     {Object.entries(selectedEvent)
                       .filter(([, val]) => !(typeof val === 'object' && val !== null))
                       .map(([key, val]) => {
-                        const displayVal = val !== null && val !== undefined && String(val).trim() !== '' ? esc(val) : '—';
-                        const isColorHex = key.toLowerCase() === 'statuscol' && /^#[0-9a-f]{3,8}$/i.test(String(val || ''));
+                        const keyLow = key.toLowerCase();
+                        const isBool = typeof val === 'boolean';
+                        const rawStr = val === null || val === undefined ? '' : String(val);
+                        const isEmpty = !isBool && rawStr.trim() === '';
+                        const isWide = rawStr.length > 36 || keyLow === 'file_path' || keyLow === 'path' || keyLow === 'message' || keyLow === 'source_url';
+                        const isColorHex = keyLow === 'statuscol' && /^#[0-9a-f]{3,8}$/i.test(rawStr);
                         return (
                           <div
                             key={key}
                             style={{
+                              gridColumn: isWide ? '1 / -1' : 'auto',
                               background: 'var(--surface2)',
                               border: '1px solid var(--border)',
                               borderRadius: '8px',
@@ -494,11 +499,11 @@ export default function Clients() {
                             <div style={{ fontSize: '9px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.6px', fontFamily: 'var(--mono)', marginBottom: '3px' }}>
                               {key.replace(/_/g, ' ')}
                             </div>
-                            <div style={{ fontSize: '12px', color: 'var(--text)', fontWeight: 600, wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <div style={{ fontSize: '12px', color: isEmpty ? 'var(--muted)' : 'var(--text)', fontWeight: 600, wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: '6px' }}>
                               {isColorHex && (
-                                <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: String(val), display: 'inline-block', flexShrink: 0, border: '1px solid rgba(0,0,0,0.12)' }} />
+                                <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: rawStr, display: 'inline-block', flexShrink: 0, border: '1px solid rgba(0,0,0,0.12)' }} />
                               )}
-                              <span>{displayVal}</span>
+                              <span>{isBool ? (val ? 'true' : 'false') : isEmpty ? '—' : esc(rawStr)}</span>
                             </div>
                           </div>
                         );

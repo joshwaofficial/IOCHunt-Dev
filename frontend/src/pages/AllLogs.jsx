@@ -199,35 +199,95 @@ export default function AllLogs() {
   return (
     <div style={{ width: '100%', paddingBottom: '40px', position: 'relative' }}>
       {/* Event Details Modal */}
-      {selectedEvent && (
-        <div onClick={() => setSelectedEvent(null)} style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, background: 'rgba(0,0,0,0.5)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)' }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', borderRadius: '12px', width: '90%', maxWidth: '800px', maxHeight: '90vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 40px rgba(0,0,0,0.2)', overflow: 'hidden' }}>
-            <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: 'rgba(37,99,235,0.03)', flexShrink: 0 }}>
-              <h3 style={{ margin: 0, fontSize: '14px', fontWeight: 800, letterSpacing: '1px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Event Details</h3>
-              <button onClick={() => setSelectedEvent(null)} style={{ background: 'none', border: 'none', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '4px' }}>
-                <span className="material-symbols-outlined" style={{ fontSize: '20px' }}>close</span>
-              </button>
-            </div>
-            <div style={{ padding: '24px', overflowY: 'auto', flex: 1 }}>
-              <div style={{ display: 'grid', gap: '20px' }}>
-                {Object.entries(selectedEvent).map(([key, val]) => {
-                  if(typeof val === 'object' && val !== null) return null;
-                  return (
-                    <div key={key} style={{ display: 'flex', gap: '24px', borderBottom: '1px solid var(--border)', paddingBottom: '16px' }}>
-                      <div style={{ flex: '0 0 160px', fontSize: '11px', fontWeight: 800, color: '#3b82f6', textTransform: 'uppercase', letterSpacing: '1px', fontFamily: 'var(--mono)' }}>
-                        {key}
+      {selectedEvent && (() => {
+        const FULL_WIDTH_KEYS = new Set(['message', 'file_path', 'path', 'source_url', 'sha256', 'cmdline', 'raw', 'detail', 'logdesc']);
+        const MONO_KEYS = new Set(['id', 'ts', 'received', 'created_at', 'file_path', 'path', 'source_url', 'sha256', 'domain', 'cmdline', 'tag']);
+        const entries = Object.entries(selectedEvent).filter(([, val]) => !(typeof val === 'object' && val !== null));
+        const sev = String(selectedEvent.severity || '').toLowerCase();
+        const sevStyle = sev === 'critical'
+          ? { bg: 'rgba(239,68,68,0.12)', color: '#ef4444', border: 'rgba(239,68,68,0.3)' }
+          : sev === 'high'
+            ? { bg: 'rgba(245,158,11,0.12)', color: '#d97706', border: 'rgba(245,158,11,0.3)' }
+            : sev === 'medium'
+              ? { bg: 'rgba(2,132,199,0.12)', color: '#0284c7', border: 'rgba(2,132,199,0.28)' }
+              : { bg: 'var(--surface2)', color: 'var(--muted)', border: 'var(--border)' };
+        return (
+          <div onClick={() => setSelectedEvent(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.45)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', backdropFilter: 'blur(4px)', padding: '16px' }}>
+            <div onClick={(e) => e.stopPropagation()} style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '14px', width: '100%', maxWidth: '860px', maxHeight: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 48px rgba(0,0,0,0.22)', overflow: 'hidden' }}>
+              <div style={{ padding: '16px 22px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '12px', flexShrink: 0 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', minWidth: 0 }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px', color: '#0284c7' }}>receipt_long</span>
+                  <h3 style={{ margin: 0, fontSize: '13px', fontWeight: 800, letterSpacing: '0.8px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
+                    Event Details
+                  </h3>
+                  {selectedEvent.severity && (
+                    <span style={{ background: sevStyle.bg, color: sevStyle.color, border: `1px solid ${sevStyle.border}`, borderRadius: '999px', padding: '2px 9px', fontSize: '10px', fontWeight: 700, fontFamily: 'var(--mono)', textTransform: 'uppercase' }}>
+                      {esc(selectedEvent.severity)}
+                    </span>
+                  )}
+                </div>
+                <button onClick={() => setSelectedEvent(null)} style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', color: 'var(--muted)', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', width: '30px', height: '30px', flexShrink: 0 }}>
+                  <span className="material-symbols-outlined" style={{ fontSize: '18px' }}>close</span>
+                </button>
+              </div>
+              <div style={{ padding: '18px 22px', overflowY: 'auto', flex: 1 }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
+                  {entries.map(([key, val]) => {
+                    const keyLow = key.toLowerCase();
+                    const isBool = typeof val === 'boolean';
+                    const rawStr = val === null || val === undefined ? '' : String(val);
+                    const isEmpty = !isBool && rawStr.trim() === '';
+                    const isWide = FULL_WIDTH_KEYS.has(keyLow) || rawStr.length > 36;
+                    const useMono = MONO_KEYS.has(keyLow);
+                    return (
+                      <div
+                        key={key}
+                        style={{
+                          gridColumn: isWide ? '1 / -1' : 'auto',
+                          background: 'var(--surface2)',
+                          border: '1px solid var(--border)',
+                          borderRadius: '8px',
+                          padding: '9px 11px',
+                          minWidth: 0
+                        }}
+                      >
+                        <div style={{ fontSize: '9px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.6px', fontFamily: 'var(--mono)', marginBottom: '4px' }}>
+                          {key.replace(/_/g, ' ')}
+                        </div>
+                        <div style={{
+                          fontSize: '12px',
+                          color: isEmpty ? 'var(--muted)' : 'var(--text)',
+                          fontWeight: isWide ? 500 : 600,
+                          fontFamily: useMono ? 'var(--mono)' : 'var(--sans)',
+                          wordBreak: 'break-word',
+                          whiteSpace: isWide ? 'pre-wrap' : 'normal',
+                          lineHeight: 1.45
+                        }}>
+                          {isBool ? (
+                            <span style={{
+                              display: 'inline-block',
+                              padding: '1px 8px',
+                              borderRadius: '999px',
+                              fontSize: '10px',
+                              fontWeight: 700,
+                              fontFamily: 'var(--mono)',
+                              background: val ? 'rgba(2,132,199,0.12)' : 'rgba(100,116,139,0.1)',
+                              color: val ? '#0284c7' : 'var(--muted)',
+                              border: `1px solid ${val ? 'rgba(2,132,199,0.28)' : 'var(--border)'}`
+                            }}>
+                              {val ? 'true' : 'false'}
+                            </span>
+                          ) : isEmpty ? '—' : esc(rawStr)}
+                        </div>
                       </div>
-                      <div style={{ flex: 1, fontSize: '13px', color: 'var(--text)', fontFamily: 'var(--sans)', wordBreak: 'break-word', fontWeight: 500 }}>
-                        {val !== null && val !== undefined ? esc(val) : '-'}
-                      </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* Page Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: '16px', marginBottom: '24px' }}>
