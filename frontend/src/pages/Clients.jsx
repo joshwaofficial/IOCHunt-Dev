@@ -397,11 +397,6 @@ export default function Clients() {
         const lastSeenShort = lastSeenRaw ? String(lastSeenRaw).replace('T', ' ').slice(0, 19) + ' UTC' : '—';
         const osVal = selectedEvent.os && String(selectedEvent.os).toLowerCase() !== 'unknown' ? selectedEvent.os : null;
         const metaParts = [selectedEvent.ip || null, osVal, selectedEvent.aggregator || 'direct', `Last seen ${lastSeenShort}`].filter(Boolean);
-        const totalEvents = Number(selectedEvent.total_recent ?? 0).toLocaleString();
-        const criticalCount = Number(selectedEvent.critical ?? 0).toLocaleString();
-        const highCount = Number(selectedEvent.high ?? 0).toLocaleString();
-        const riskScore = selectedEvent.risk ?? 0;
-        const riskLabel = selectedEvent.riskLabel || '';
 
         const totalElapsed = heatmapDays.reduce((acc, d) => acc + (d.elapsedMinutes || 0), 0);
         const totalOnline = heatmapDays.reduce((acc, d) => acc + (d.onlineMinutes || 0), 0);
@@ -471,26 +466,43 @@ export default function Clients() {
               </div>
 
               <div style={{ padding: '20px 22px', overflowY: 'auto', flex: 1, display: 'flex', flexDirection: 'column', gap: '18px' }}>
-                {/* 2. 4 Compact Metric Cards */}
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '10px' }}>
-                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Events</div>
-                    <div style={{ fontSize: '20px', fontWeight: 800, color: 'var(--text)', marginTop: '4px', lineHeight: 1.1 }}>{totalEvents}</div>
+                {/* 2. Full Client Details Grid (all existing fields, clean card format) */}
+                <div style={{ background: 'var(--surface)', border: '1px solid var(--border)', borderRadius: '12px', padding: '14px 16px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '7px', marginBottom: '12px' }}>
+                    <span className="material-symbols-outlined" style={{ fontSize: '16px', color: '#0284c7' }}>dns</span>
+                    <span style={{ fontSize: '11px', fontWeight: 800, letterSpacing: '0.7px', color: 'var(--text)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>
+                      Client Details
+                    </span>
                   </div>
-                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Critical</div>
-                    <div style={{ fontSize: '20px', fontWeight: 800, color: Number(selectedEvent.critical) > 0 ? '#ef4444' : 'var(--muted)', marginTop: '4px', lineHeight: 1.1 }}>{criticalCount}</div>
-                  </div>
-                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>High</div>
-                    <div style={{ fontSize: '20px', fontWeight: 800, color: Number(selectedEvent.high) > 0 ? '#f59e0b' : 'var(--muted)', marginTop: '4px', lineHeight: 1.1 }}>{highCount}</div>
-                  </div>
-                  <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '10px', padding: '12px 14px' }}>
-                    <div style={{ fontSize: '9px', fontWeight: 700, letterSpacing: '0.7px', color: 'var(--muted)', textTransform: 'uppercase', fontFamily: 'var(--mono)' }}>Risk Score</div>
-                    <div style={{ fontSize: '20px', fontWeight: 800, color: Number(riskScore) >= 70 ? '#ef4444' : Number(riskScore) >= 40 ? '#f59e0b' : '#0284c7', marginTop: '4px', lineHeight: 1.1, display: 'flex', alignItems: 'baseline', gap: '6px' }}>
-                      <span>{riskScore}</span>
-                      {riskLabel && <span style={{ fontSize: '10px', fontWeight: 700, color: 'var(--muted)', fontFamily: 'var(--mono)' }}>{esc(riskLabel)}</span>}
-                    </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '8px' }}>
+                    {Object.entries(selectedEvent)
+                      .filter(([, val]) => !(typeof val === 'object' && val !== null))
+                      .map(([key, val]) => {
+                        const displayVal = val !== null && val !== undefined && String(val).trim() !== '' ? esc(val) : '—';
+                        const isColorHex = key.toLowerCase() === 'statuscol' && /^#[0-9a-f]{3,8}$/i.test(String(val || ''));
+                        return (
+                          <div
+                            key={key}
+                            style={{
+                              background: 'var(--surface2)',
+                              border: '1px solid var(--border)',
+                              borderRadius: '8px',
+                              padding: '8px 10px',
+                              minWidth: 0
+                            }}
+                          >
+                            <div style={{ fontSize: '9px', fontWeight: 700, color: '#0284c7', textTransform: 'uppercase', letterSpacing: '0.6px', fontFamily: 'var(--mono)', marginBottom: '3px' }}>
+                              {key.replace(/_/g, ' ')}
+                            </div>
+                            <div style={{ fontSize: '12px', color: 'var(--text)', fontWeight: 600, wordBreak: 'break-word', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                              {isColorHex && (
+                                <span style={{ width: '9px', height: '9px', borderRadius: '3px', background: String(val), display: 'inline-block', flexShrink: 0, border: '1px solid rgba(0,0,0,0.12)' }} />
+                              )}
+                              <span>{displayVal}</span>
+                            </div>
+                          </div>
+                        );
+                      })}
                   </div>
                 </div>
 
