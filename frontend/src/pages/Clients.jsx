@@ -46,13 +46,13 @@ export default function Clients() {
     return `${hh}:${mm}`;
   };
   const buildIstUptime = (istDate, prevUtcData, curUtcData) => {
-    const onlineFlags = new Array(1440).fill(false);
+    const rawOnline = new Array(1440).fill(false);
     const applySegments = (segs, shift) => {
       for (const seg of segs || []) {
         if (seg.status !== 'online') continue;
         const start = Math.max(0, seg.startMinute + shift);
         const end = Math.min(1440, seg.endMinute + shift);
-        for (let m = start; m < end; m++) onlineFlags[m] = true;
+        for (let m = start; m < end; m++) rawOnline[m] = true;
       }
     };
     // Previous UTC day 18:30-24:00 maps to IST 00:00-05:30 (shift = -1110)
@@ -60,47 +60,112 @@ export default function Clients() {
     // Current UTC day 00:00-18:30 maps to IST 05:30-24:00 (shift = +330)
     applySegments(curUtcData?.segments, IST_OFFSET_MIN);
 
-    let onlineMinutes = 0;
-    const segments = [];
-    let curStatus = null;
-    let segStart = 0;
-    for (let m = 0; m < 1440; m++) {
-      const status = onlineFlags[m] ? 'online' : 'offline';
-      if (onlineFlags[m]) onlineMinutes++;
-      if (curStatus === null) {
-        curStatus = status;
-        segStart = m;
-      } else if (status !== curStatus) {
-        segments.push({
-          status: curStatus,
-          startMinute: segStart,
-          endMinute: m,
-          startTime: fmtHHMM(segStart),
-          endTime: fmtHHMM(m),
-          durationMinutes: m - segStart
-        });
-        curStatus = status;
-        segStart = m;
+    // Determine how many minutes of this IST day have actually elapsed
+    const todayIst = getIstDateStr(0);
+    let elapsedMinutes = 1440;
+    if (istDate === todayIst) {
+      const nowIst = new Date(Date.now() + IST_OFFSET_MIN * 60000);
+      elapsedMinutes = Math.min(1440, Math.max(1, nowIst.getUTCHours() * 60 + nowIst.getUTCMinutes() + 1));
+    } else if (istDate > todayIst) {
+      elapsedMinutes = 0;
+    }
+
+    // Bridge tiny 1-2 minute heartbeat jitter gaps (60s +/- 5s timer drift) between two online minutes
+    const GRACE_GAP_MIN = 2;
+    const onlineFlags = rawOnline.slice();
+    let i = 0;
+    while (i < elapsedMinutes) {
+      if (!onlineFlags[i]) {
+        const gapStart = i;
+        while (i < elapsedMinutes && !onlineFlags[i]) i++;
+        const gapEnd = i;
+        const gapLen = gapEnd - gapStart;
+        const hasOnlineBefore = gapStart > 0 && onlineFlags[gapStart - 1];
+        const hasOnlineAfter = gapEnd < elapsedMinutes && onlineFlags[gapEnd];
+        if (hasOnlineBefore && hasOnlineAfter && gapLen <= GRACE_GAP_MIN) {
+          for (let m = gapStart; m < gapEnd; m++) onlineFlags[m] = true;
+        }
+      } else {
+        i++;
       }
     }
-    if (curStatus !== null) {
-      segments.push({
-        status: curStatus,
-        startMinute: segStart,
-        endMinute: 1440,
-        startTime: fmtHHMM(segStart),
-        endTime: fmtHHMM(1440),
-        durationMinutes: 1440 - segStart
+
+    let onlineMinutes = 0;
+    for (let m = 0; m < elapsedMinutes; m++) {
+      if (onlineFlags[m]) onlineMinutes++;
+    }
+    const offlineMinutes = Math.max(0, elapsedMinutes - onlineMinutes);
+    const futureMinutes = Math.max(0, 1440 - elapsedMinutes);
+
+    // Build 24 hourly blocks (00..23) with exact minute-level sub-segments
+    const hours = [];
+    for (let h = 0; h < 24; h++) {
+      const hStart = h * 60;
+      const hEnd = hStart + 60;
+      const elapsedInHour = Math.max(0, Math.min(60, elapsedMinutes - hStart));
+      let onInHour = 0;
+      const subSegments = [];
+
+      let curStatus = null;
+      let segStart = hStart;
+      for (let m = hStart; m < hEnd; m++) {
+        const st = m >= elapsedMinutes ? 'future' : (onlineFlags[m] ? 'online' : 'offline');
+        if (st === 'online') onInHour++;
+        if (curStatus === null) {
+          curStatus = st;
+          segStart = m;
+        } else if (st !== curStatus) {
+          subSegments.push({
+            status: curStatus,
+            startTime: fmtHHMM(segStart),
+            endTime: fmtHHMM(m),
+            durationMinutes: m - segStart
+          });
+          curStatus = st;
+          segStart = m;
+        }
+      }
+      if (curStatus !== null) {
+        subSegments.push({
+          status: curStatus,
+          startTime: fmtHHMM(segStart),
+          endTime: fmtHHMM(hEnd),
+          durationMinutes: hEnd - segStart
+        });
+      }
+
+      const offInHour = Math.max(0, elapsedInHour - onInHour);
+      let status = 'future';
+      if (elapsedInHour > 0) {
+        if (onInHour === elapsedInHour) status = 'online';
+        else if (onInHour === 0) status = 'offline';
+        else status = 'partial';
+      }
+
+      hours.push({
+        hour: h,
+        label: String(h).padStart(2, '0'),
+        rangeLabel: `${String(h).padStart(2, '0')}:00 – ${String(h).padStart(2, '0')}:59 IST`,
+        status,
+        onlineMinutes: onInHour,
+        offlineMinutes: offInHour,
+        elapsedMinutes: elapsedInHour,
+        isCurrentHour: istDate === todayIst && elapsedMinutes > hStart && elapsedMinutes <= hEnd,
+        subSegments
       });
     }
+
     return {
       date: istDate,
       timezone: 'IST',
+      isToday: istDate === todayIst,
+      elapsedMinutes,
       totalMinutes: 1440,
       onlineMinutes,
-      offlineMinutes: 1440 - onlineMinutes,
-      uptimePercent: Number(((onlineMinutes / 1440) * 100).toFixed(2)),
-      segments
+      offlineMinutes,
+      futureMinutes,
+      uptimePercent: elapsedMinutes > 0 ? Number(((onlineMinutes / elapsedMinutes) * 100).toFixed(1)) : 0,
+      hours
     };
   };
 
@@ -111,6 +176,7 @@ export default function Clients() {
   const [uptimeData, setUptimeData] = useState(null);
   const [uptimeLoading, setUptimeLoading] = useState(false);
   const [uptimeError, setUptimeError] = useState(null);
+  const [selectedHour, setSelectedHour] = useState(null);
 
   useEffect(() => {
     if (!selectedEvent?.id) {
@@ -304,17 +370,27 @@ export default function Clients() {
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                     <button
-                      onClick={() => setUptimeDate(getIstDateStr(0))}
-                      style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '10px', fontWeight: 700, padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)' }}
+                      onClick={() => { setUptimeDate(getIstDateStr(0)); setSelectedHour(null); }}
+                      style={{
+                        background: uptimeDate === getIstDateStr(0) ? 'rgba(34,197,94,0.14)' : 'var(--surface2)',
+                        border: uptimeDate === getIstDateStr(0) ? '1px solid rgba(34,197,94,0.4)' : '1px solid var(--border)',
+                        color: uptimeDate === getIstDateStr(0) ? '#22c55e' : 'var(--text)',
+                        fontSize: '10px', fontWeight: 700, padding: '5px 9px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)'
+                      }}
                     >Today</button>
                     <button
-                      onClick={() => setUptimeDate(getIstDateStr(-1))}
-                      style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '10px', fontWeight: 700, padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)' }}
+                      onClick={() => { setUptimeDate(getIstDateStr(-1)); setSelectedHour(null); }}
+                      style={{
+                        background: uptimeDate === getIstDateStr(-1) ? 'rgba(34,197,94,0.14)' : 'var(--surface2)',
+                        border: uptimeDate === getIstDateStr(-1) ? '1px solid rgba(34,197,94,0.4)' : '1px solid var(--border)',
+                        color: uptimeDate === getIstDateStr(-1) ? '#22c55e' : 'var(--text)',
+                        fontSize: '10px', fontWeight: 700, padding: '5px 9px', borderRadius: '6px', cursor: 'pointer', fontFamily: 'var(--mono)'
+                      }}
                     >Yesterday</button>
                     <input
                       type="date"
                       value={uptimeDate}
-                      onChange={(e) => setUptimeDate(e.target.value)}
+                      onChange={(e) => { setUptimeDate(e.target.value); setSelectedHour(null); }}
                       style={{ background: 'var(--surface2)', border: '1px solid var(--border)', color: 'var(--text)', fontSize: '11px', padding: '4px 8px', borderRadius: '6px', fontFamily: 'var(--mono)' }}
                     />
                   </div>
@@ -324,72 +400,132 @@ export default function Clients() {
                   <div style={{ fontSize: '12px', color: 'var(--muted)', padding: '12px 0' }}>Loading uptime timeline...</div>
                 ) : uptimeError ? (
                   <div style={{ fontSize: '12px', color: '#ef4444', padding: '12px 0' }}>Failed to load uptime: {uptimeError}</div>
-                ) : uptimeData ? (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px', alignItems: 'center' }}>
-                      <span style={{ background: 'rgba(34,197,94,0.14)', color: '#22c55e', border: '1px solid rgba(34,197,94,0.3)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, fontFamily: 'var(--mono)' }}>
-                        Online: {formatDuration(uptimeData.onlineMinutes)} ({uptimeData.uptimePercent}%)
-                      </span>
-                      <span style={{ background: 'rgba(100,116,139,0.14)', color: 'var(--muted)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, fontFamily: 'var(--mono)' }}>
-                        Offline: {formatDuration(uptimeData.offlineMinutes)}
-                      </span>
-                    </div>
+                ) : uptimeData ? (() => {
+                  const activeHourObj = selectedHour !== null
+                    ? (uptimeData.hours || []).find(h => h.hour === selectedHour)
+                    : (uptimeData.hours || []).find(h => h.isCurrentHour) || (uptimeData.hours || []).find(h => h.status === 'partial') || (uptimeData.hours || []).find(h => h.status === 'online') || null;
+                  const statusStyleMap = {
+                    online:  { bg: 'rgba(34,197,94,0.85)',  border: 'rgba(34,197,94,1)',    text: '#052e16', label: 'Online' },
+                    partial: { bg: 'rgba(245,158,11,0.85)', border: 'rgba(245,158,11,1)',   text: '#451a03', label: 'Partial' },
+                    offline: { bg: 'rgba(239,68,68,0.75)',  border: 'rgba(239,68,68,0.95)', text: '#ffffff', label: 'Offline' },
+                    future:  { bg: 'var(--surface2)',       border: 'var(--border)',        text: 'var(--muted)', label: 'Upcoming' }
+                  };
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                      {/* Summary pills (elapsed-accurate!) */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                        <span style={{ background: 'rgba(34,197,94,0.12)', color: '#22c55e', border: '1px solid rgba(34,197,94,0.28)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 700, fontFamily: 'var(--mono)' }}>
+                          Uptime: {uptimeData.uptimePercent}%
+                        </span>
+                        <span style={{ background: 'rgba(34,197,94,0.08)', color: 'var(--text)', border: '1px solid var(--border)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 600, fontFamily: 'var(--mono)' }}>
+                          Online: {formatDuration(uptimeData.onlineMinutes)}
+                        </span>
+                        <span style={{ background: uptimeData.offlineMinutes > 0 ? 'rgba(239,68,68,0.1)' : 'var(--surface2)', color: uptimeData.offlineMinutes > 0 ? '#ef4444' : 'var(--muted)', border: uptimeData.offlineMinutes > 0 ? '1px solid rgba(239,68,68,0.28)' : '1px solid var(--border)', padding: '4px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 600, fontFamily: 'var(--mono)' }}>
+                          Offline: {formatDuration(uptimeData.offlineMinutes)}
+                        </span>
+                        {uptimeData.isToday && (
+                          <span style={{ fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)', marginLeft: 'auto' }}>
+                            Elapsed: {formatDuration(uptimeData.elapsedMinutes)} · 3m gap smoothing
+                          </span>
+                        )}
+                      </div>
 
-                    {/* 24-hour visual bar */}
-                    <div>
-                      <div style={{ display: 'flex', width: '100%', height: '22px', borderRadius: '6px', overflow: 'hidden', border: '1px solid var(--border)', background: 'var(--surface2)' }}>
-                        {(uptimeData.segments || []).map((seg, idx) => (
-                          <div
-                            key={idx}
-                            title={`${seg.status.toUpperCase()}: ${seg.startTime} - ${seg.endTime} IST (${formatDuration(seg.durationMinutes)})`}
-                            style={{
-                              width: `${(seg.durationMinutes / 1440) * 100}%`,
-                              background: seg.status === 'online' ? '#22c55e' : 'rgba(100,116,139,0.28)',
-                              height: '100%'
-                            }}
-                          />
+                      {/* Option B: 24-Block Hourly Grid (12 x 2 aligned cleanly) */}
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(12, minmax(0, 1fr))', gap: '6px' }}>
+                        {(uptimeData.hours || []).map((h) => {
+                          const st = statusStyleMap[h.status] || statusStyleMap.future;
+                          const isSelected = activeHourObj && activeHourObj.hour === h.hour;
+                          return (
+                            <button
+                              key={h.hour}
+                              type="button"
+                              onClick={() => setSelectedHour(h.hour)}
+                              onMouseEnter={() => setSelectedHour(h.hour)}
+                              title={`${h.rangeLabel} · ${st.label} (Online: ${h.onlineMinutes}m, Offline: ${h.offlineMinutes}m)`}
+                              style={{
+                                height: '36px',
+                                borderRadius: '6px',
+                                background: st.bg,
+                                border: isSelected ? '2px solid var(--text)' : `1px solid ${st.border}`,
+                                color: st.text,
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                fontFamily: 'var(--mono)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                cursor: 'pointer',
+                                padding: 0,
+                                transition: 'transform 0.12s ease, box-shadow 0.12s ease',
+                                boxShadow: isSelected ? '0 0 0 2px rgba(255,255,255,0.12)' : 'none',
+                                transform: isSelected ? 'translateY(-1px)' : 'none',
+                                opacity: h.status === 'future' ? 0.6 : 1
+                              }}
+                            >
+                              {h.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Compact Legend */}
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)', alignItems: 'center' }}>
+                        {[
+                          { color: 'rgba(34,197,94,0.85)', label: 'Online (100%)' },
+                          { color: 'rgba(245,158,11,0.85)', label: 'Partial' },
+                          { color: 'rgba(239,68,68,0.75)', label: 'Offline' },
+                          { color: 'var(--surface2)', border: '1px solid var(--border)', label: 'Upcoming' }
+                        ].map((leg) => (
+                          <span key={leg.label} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                            <span style={{ width: '9px', height: '9px', borderRadius: '2px', background: leg.color, border: leg.border || 'none', display: 'inline-block' }} />
+                            {leg.label}
+                          </span>
                         ))}
+                        <span style={{ marginLeft: 'auto', opacity: 0.75 }}>Hover or click any hour</span>
                       </div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: '4px', fontSize: '10px', color: 'var(--muted)', fontFamily: 'var(--mono)' }}>
-                        <span>00:00</span>
-                        <span>06:00</span>
-                        <span>12:00</span>
-                        <span>18:00</span>
-                        <span>24:00</span>
-                      </div>
-                    </div>
 
-                    {/* Exact time segments */}
-                    {uptimeData.onlineMinutes === 0 ? (
-                      <div style={{ fontSize: '12px', color: 'var(--muted)' }}>No heartbeat recorded on {uptimeData.date} (IST).</div>
-                    ) : (
-                      <div style={{ display: 'grid', gap: '6px', maxHeight: '180px', overflowY: 'auto' }}>
-                        {(uptimeData.segments || []).map((seg, idx) => (
-                          <div
-                            key={idx}
-                            style={{
-                              display: 'flex',
-                              justifyContent: 'space-between',
-                              alignItems: 'center',
-                              padding: '6px 10px',
-                              borderRadius: '6px',
-                              background: seg.status === 'online' ? 'rgba(34,197,94,0.08)' : 'var(--surface2)',
-                              border: '1px solid var(--border)',
-                              fontSize: '11px',
-                              fontFamily: 'var(--mono)'
-                            }}
-                          >
-                            <span style={{ color: seg.status === 'online' ? '#22c55e' : 'var(--muted)', fontWeight: 700, textTransform: 'uppercase' }}>
-                              {seg.status}
+                      {/* Selected / Active Hour Exact Detail Strip */}
+                      {activeHourObj && (
+                        <div style={{ background: 'var(--surface2)', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--mono)' }}>
+                            <span style={{ color: 'var(--text)', fontWeight: 700 }}>{activeHourObj.rangeLabel}</span>
+                            <span style={{ color: 'var(--muted)' }}>
+                              {activeHourObj.status === 'future'
+                                ? 'Not reached yet'
+                                : `Online ${activeHourObj.onlineMinutes}m · Offline ${activeHourObj.offlineMinutes}m`}
                             </span>
-                            <span style={{ color: 'var(--text)' }}>{seg.startTime} – {seg.endTime} IST</span>
-                            <span style={{ color: 'var(--muted)' }}>{formatDuration(seg.durationMinutes)}</span>
                           </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                ) : null}
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                            {activeHourObj.subSegments.map((seg, sIdx) => {
+                              const pillColor = seg.status === 'online'
+                                ? { bg: 'rgba(34,197,94,0.14)', color: '#22c55e', border: 'rgba(34,197,94,0.3)' }
+                                : seg.status === 'offline'
+                                  ? { bg: 'rgba(239,68,68,0.14)', color: '#ef4444', border: 'rgba(239,68,68,0.3)' }
+                                  : { bg: 'rgba(100,116,139,0.12)', color: 'var(--muted)', border: 'var(--border)' };
+                              return (
+                                <span
+                                  key={sIdx}
+                                  style={{
+                                    background: pillColor.bg,
+                                    color: pillColor.color,
+                                    border: `1px solid ${pillColor.border}`,
+                                    borderRadius: '5px',
+                                    padding: '3px 8px',
+                                    fontSize: '10px',
+                                    fontWeight: 700,
+                                    fontFamily: 'var(--mono)'
+                                  }}
+                                >
+                                  {seg.status.toUpperCase()} {seg.startTime}–{seg.endTime} ({formatDuration(seg.durationMinutes)})
+                                </span>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })() : null}
               </div>
             </div>
           </div>
